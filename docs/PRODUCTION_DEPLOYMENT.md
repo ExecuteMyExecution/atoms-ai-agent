@@ -1,0 +1,71 @@
+# 生产部署
+
+当前生产测试环境使用阿里云单机 Docker Compose，公网入口为
+[`https://yctggdi.cn`](https://yctggdi.cn)。Caddy 负责 HTTPS 和入口认证，API、
+PostgreSQL、Redis 与 MinIO 只连接内部 Docker 网络。
+
+## GitHub Actions 流水线
+
+`.github/workflows/production.yml` 在 `main` 更新或手动触发时执行：
+
+1. 安装 Python 与 Node.js 依赖；
+2. 运行 API 和 Web 单元测试；
+3. 构建 Web 生产包并校验 Compose 配置；
+4. 用 `git archive` 只打包已提交文件；
+5. 通过专用 SSH 账号上传版本包；
+6. 在服务器构建、启动并检查 API 与 Web；
+7. 失败时恢复上一版本的 `current` 链接和容器配置。
+
+同一时间只允许一个生产发布运行。生产业务密钥始终保存在服务器的
+`/opt/atoms-ai-agent/shared/.env`，不会复制到 GitHub Actions。
+
+## GitHub production 环境
+
+需要创建名为 `production` 的 Environment，并配置：
+
+| 类型 | 名称 | 说明 |
+| --- | --- | --- |
+| Secret | `DEPLOY_HOST` | 生产服务器公网 IP 或域名 |
+| Secret | `DEPLOY_USER` | 固定为受限账号 `deploy` |
+| Secret | `DEPLOY_SSH_KEY` | 独立 Ed25519 部署私钥 |
+| Secret | `DEPLOY_KNOWN_HOSTS` | 固定的服务器 SSH host key |
+| Variable | `PUBLIC_URL` | `https://yctggdi.cn` |
+
+仓库为公开仓库时，可在 Environment 上增加 required reviewers，让生产发布在测试
+通过后等待人工批准。
+
+## 服务器初始化
+
+服务器初始化脚本只需要以 root 运行一次：
+
+```bash
+bash infra/scripts/install-github-deploy.sh /path/to/github-actions-key.pub
+```
+
+脚本会创建不能转发端口、不能申请 PTY 的 `deploy` 账号。该账号不能读取共享环境
+文件，也不加入 Docker 组；它只能通过 sudo 调用 root 所有的
+`/usr/local/sbin/atoms-deploy` 发布入口。发布入口会再次校验调用账号、文件所有者、
+归档路径、Git SHA 和文件大小。
+
+## 版本和回滚
+
+每次部署生成：
+
+```text
+/opt/atoms-ai-agent/
+├── current -> releases/<UTC时间>-<Git SHA>
+├── releases/
+└── shared/.env
+```
+
+如果镜像构建、容器启动或健康检查失败，发布脚本会将 `current` 恢复到部署前版本，
+再用旧版本 Compose 配置恢复服务。数据库、Redis、MinIO、对话记录和 Caddy 证书使用
+固定的 Compose volumes，不跟随代码版本删除。
+
+## 尚未覆盖
+
+- PostgreSQL、MinIO 和对话数据的异地备份；
+- 集中日志、指标、告警和 SLO；
+- 镜像签名、依赖供应链扫描与发布制品证明；
+- 多节点高可用和 Kubernetes；
+- 不受信任用户代码的生产级隔离安全审计。
