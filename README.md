@@ -2,6 +2,8 @@
 
 一个可运行的 AI 驱动在线开发平台。当前版本包含六角色 LangGraph 协作、租户隔离、Supabase JWT/RLS 基础、Token 配额计量、MinIO 部署产物适配器和不可变静态发布，同时保留单 Agent 模式、增量代码补丁、自动快照/回滚、Monaco Web IDE、xterm.js 状态终端和安全 iframe 预览。
 
+项目的实现思路、当前完成度与后续优先级见 [实现说明与路线图](docs/IMPLEMENTATION_STATUS.md)。
+
 ## 目录结构
 
 ```text
