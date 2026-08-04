@@ -96,6 +96,7 @@ export default function App() {
           <span className="grid size-7 place-items-center rounded-lg bg-acid text-ink"><Sparkles size={15} strokeWidth={2.5} /></span>
           <span className="text-sm font-bold tracking-tight">atoms</span>
           <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[9px] text-slate-500">TEAM</span>
+          {workspace.hostedDemo && <span className="rounded bg-acid/10 px-1.5 py-0.5 font-mono text-[9px] text-acid" title="Static hosted demo; connect VITE_API_URL for the full platform">HOSTED DEMO</span>}
         </div>
         <div className="hidden min-w-0 items-center gap-2 text-xs text-slate-400 xl:flex">
           <Box size={13} className="shrink-0" /><span className="truncate text-slate-200">{project.name}</span><span className="text-slate-600">/</span><GitBranch size={12} /><span>main</span>
@@ -126,7 +127,7 @@ export default function App() {
             {layoutMode === 'split' ? 'Split' : 'Overlay'}
           </button>
           <button onClick={() => void workspace.save()} disabled={!workspace.dirty} className="top-action disabled:opacity-30"><Save size={13} /> Save</button>
-          <button onClick={() => void deploy()} disabled={deploying} className="top-action disabled:opacity-50" title={deployment?.url ?? 'Publish immutable static deployment'}>{deploying ? <LoaderCircle size={13} className="animate-spin" /> : <CloudUpload size={13} />} Deploy</button>
+          <button onClick={() => void deploy()} disabled={deploying || workspace.hostedDemo} className="top-action disabled:opacity-50" title={workspace.hostedDemo ? 'Connect the API backend to enable deployments' : deployment?.url ?? 'Publish immutable static deployment'}>{deploying ? <LoaderCircle size={13} className="animate-spin" /> : <CloudUpload size={13} />} Deploy</button>
           <button onClick={() => setActivePanel('preview')} className="ml-1 flex items-center gap-1.5 rounded-lg bg-acid px-3 py-1.5 text-xs font-bold text-[#132008]"><Play size={12} fill="currentColor" /> Run</button>
         </div>
       </header>
