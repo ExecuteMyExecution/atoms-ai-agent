@@ -125,3 +125,24 @@ export type BuildRepairRun = {
   created_at: string
   completed_at: string
 }
+
+export type BuildRepairJobStatus =
+  | 'queued'
+  | 'running'
+  | 'cancelling'
+  | 'cancelled'
+  | 'succeeded'
+  | 'exhausted'
+  | 'blocked'
+  | 'failed'
+
+export type BuildRepairJob = {
+  id: string
+  tenant_id: string
+  project_id: string
+  status: BuildRepairJobStatus
+  run?: BuildRepairRun | null
+  error?: string | null
+  created_at: string
+  updated_at: string
+}

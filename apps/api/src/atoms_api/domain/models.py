@@ -222,3 +222,23 @@ class BuildRepairRunResponse(BaseModel):
     attempts: list[BuildRepairAttemptResponse]
     created_at: datetime
     completed_at: datetime
+
+
+class BuildRepairJobResponse(BaseModel):
+    id: str
+    tenant_id: str
+    project_id: str
+    status: Literal[
+        "queued",
+        "running",
+        "cancelling",
+        "cancelled",
+        "succeeded",
+        "exhausted",
+        "blocked",
+        "failed",
+    ]
+    run: BuildRepairRunResponse | None = None
+    error: str | None = None
+    created_at: datetime
+    updated_at: datetime

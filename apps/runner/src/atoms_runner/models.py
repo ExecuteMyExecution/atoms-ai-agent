@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -26,3 +27,12 @@ class RunResponse(BaseModel):
     stdout: str
     stderr: str
     duration_ms: int
+
+
+class RunJobResponse(BaseModel):
+    id: str
+    status: Literal["queued", "running", "succeeded", "failed", "timed_out", "cancelled"]
+    result: RunResponse | None = None
+    error: str | None = None
+    created_at: datetime
+    updated_at: datetime

@@ -68,7 +68,7 @@ Agents never write files directly. LangGraph executes a validated DAG and every 
 - Static deployments compile the same browser-only HTML/CSS/JavaScript artifact as preview, enforce version guards, attach a restrictive CSP and store immutable artifacts in MinIO with a memory fallback for local development.
 - Supabase migrations define tenants, memberships, projects, files, snapshots, agent runs, deployments and token usage with RLS enabled on every tenant-owned table.
 - SSE remains the browser transport. Redis is internal service-to-service communication and never exposes credentials to the browser.
-- A build repair run is bounded to three attempts: immutable VFS version → isolated build → untrusted diagnostic envelope → Engineer patch → transactional snapshot → retry. Version drift, invalid patches and conflicts stop the loop instead of guessing.
+- A build repair run is bounded to three attempts: immutable VFS version → isolated build → untrusted diagnostic envelope → Engineer patch → transactional snapshot → retry. Version drift, invalid patches and conflicts stop the loop instead of guessing. The browser submits an API background job; cancellation propagates through the API polling client to the Runner job and force-removes the active sandbox container.
 
 ## Security boundary
 
@@ -80,5 +80,5 @@ Experimental server-side builds cross a separate authenticated Runner boundary a
 
 - Stage 2 now includes LangGraph orchestration, Redis Pub/Sub events, validated task DAGs and shared VFS/context adapters.
 - Stage 3 foundation now includes tenant-scoped auth/RLS, metering, MinIO artifacts and immutable static deployments. Durable Supabase repositories and isolated build workers remain the next adapters.
-- Stage 3.1 adds the authenticated Runner contract, build API, Docker sandbox policy, disabled-by-default local profile and a bounded Agent repair loop. Production hardening, cancellation and durable run storage remain next.
+- Stage 3.1 adds the authenticated Runner contract, build API, Docker sandbox policy, disabled-by-default local profile and a bounded, cancellable Agent repair loop. Durable queues, restart recovery and production sandbox hardening remain next.
 - Provider adapters keep the HTTP/SSE contract stable while OpenAI, Claude, Gemini and DeepSeek are added behind a gateway.

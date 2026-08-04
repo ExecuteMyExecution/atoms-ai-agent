@@ -21,9 +21,9 @@
 | 项目骨架与本地环境 | 已完成 | Monorepo、FastAPI、React/Vite、PostgreSQL、Redis、MinIO、Docker Compose 和测试入口已建立。 |
 | 单 Agent 与代码生成 | MVP 完成 | 支持 SSE、Demo Provider 与 OpenAI 适配器、结构化增量补丁；Claude、Gemini、DeepSeek 尚未接入统一网关。 |
 | VFS 与版本管理 | MVP 完成 | 文件创建、读取、替换、删除、乐观锁、事务补丁、快照与回滚已实现；数据仍主要保存在进程内。 |
-| Web IDE | MVP 完成 | 对话区、文件树、Monaco、代码与页面按需侧栏、iframe 实时预览已实现；Verify 可触发隔离验证并在 xterm.js 中显示修复轮次，但终端尚未连接交互式 PTY。 |
+| Web IDE | MVP 完成 | 对话区、文件树、Monaco、代码与页面按需侧栏、iframe 实时预览已实现；Verify 以后台任务触发隔离验证，可轮询、取消并在 xterm.js 中显示状态与修复轮次，但终端尚未连接交互式 PTY。 |
 | 多 Agent 协作 | 基础完成 | Team Leader、Product Manager、Architect、UI/UX Designer、Engineer、QA Engineer 六角色，LangGraph DAG、依赖校验、共享上下文及 Redis 事件已实现。 |
-| 错误恢复 | 基础闭环完成 | Runner 返回结构化退出码、stdout/stderr 和超时状态；失败可触发 Engineer 增量补丁、VFS 快照和最多三次验证。后台执行、人工取消、策略化回滚和持久化历史尚未完成。 |
+| 错误恢复 | 基础闭环完成 | Runner 返回结构化退出码、stdout/stderr 和超时状态；失败可触发 Engineer 增量补丁、VFS 快照和最多三次验证。后台执行、状态查询和人工取消已完成，取消会传播到沙箱；策略化回滚、跨进程队列和持久化历史尚未完成。 |
 | Supabase BaaS | 基础完成 | 租户、成员、项目、文件、快照、运行、部署、用量表及 RLS migration 已提供，JWT/JWKS 验证已实现；生产 repository、前端登录和完整 Storage 流程未接通。 |
 | 多租户与用量 | 基础完成 | API 上下文带租户，跨租户查询隐藏资源存在性；Token 估算、月度额度和流式过程校验已实现，但记录仍在内存，尚未对账供应商精确用量。 |
 | 部署 | 演示完成 | 支持不可变静态制品、MinIO 适配器及公开 Web 构建；尚无隔离构建 worker、自定义域名/证书流水线和完整后端公网部署。 |
@@ -39,7 +39,7 @@
 1. **生产化 Runner/Builder。** 当前开发 Runner 已实现主要运行限制；下一步增加 seccomp/AppArmor、签名镜像摘要、独立构建节点、出站代理、完整审计与逃逸对抗测试。它仍是最高优先级。
 2. **持久化与身份闭环。** 将 VFS、快照、Agent run、部署和用量 repository 切换到 PostgreSQL/Supabase；补齐前端登录、租户选择、服务端 RLS 验证、备份与恢复测试。
 3. **统一 LLM 网关。** 增加 OpenAI、Claude、Gemini、DeepSeek 适配器，统一流式事件、超时、重试、限流、模型路由、密钥管理、精确 Token 对账和成本上限。
-4. **生产化自动修复。** 当前同步闭环已保留每轮构建、补丁和快照；下一步改为可取消后台任务，增加重复补丁检测、策略化回滚、持久化历史与人工审批点。
+4. **生产化自动修复。** 当前进程内后台任务已支持状态查询与取消，并保留每轮构建、补丁和快照；下一步增加持久化队列、重启恢复、重复补丁检测、策略化回滚、持久化历史与人工审批点。
 
 ### P1：形成可运营的平台
 

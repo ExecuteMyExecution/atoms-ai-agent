@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://atoms.local/contracts/sandbox-run-job.schema.json",
+  "title": "SandboxRunJob",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "status", "result", "error", "created_at", "updated_at"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "status": {
+      "enum": ["queued", "running", "succeeded", "failed", "timed_out", "cancelled"]
+    },
+    "result": {
+      "oneOf": [
+        { "$ref": "sandbox-run-response.schema.json" },
+        { "type": "null" }
+      ]
+    },
+    "error": { "type": ["string", "null"] },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

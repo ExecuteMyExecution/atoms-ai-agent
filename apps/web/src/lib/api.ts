@@ -1,4 +1,4 @@
-import type { AgentEvent, BuildRepairRun, Deployment, Patch, Project, ProjectSummary, UsageSummary } from '../types'
+import type { AgentEvent, BuildRepairJob, Deployment, Patch, Project, ProjectSummary, UsageSummary } from '../types'
 
 const API_URL = import.meta.env.VITE_API_URL ?? '/api/v1'
 
@@ -32,8 +32,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ project_id: projectId, expected_version: expectedVersion }),
     }),
-  verifyAndRepair: (projectId: string, expectedVersion: number) =>
-    request<BuildRepairRun>('/build-repairs', {
+  startRepairJob: (projectId: string, expectedVersion: number) =>
+    request<BuildRepairJob>('/build-repair-jobs', {
       method: 'POST',
       body: JSON.stringify({
         project_id: projectId,
@@ -43,6 +43,9 @@ export const api = {
         max_attempts: 2,
       }),
     }),
+  getRepairJob: (jobId: string) => request<BuildRepairJob>(`/build-repair-jobs/${jobId}`),
+  cancelRepairJob: (jobId: string) =>
+    request<BuildRepairJob>(`/build-repair-jobs/${jobId}`, { method: 'DELETE' }),
 }
 
 export async function streamAgent(

@@ -11,7 +11,8 @@
         "build.repair.started",
         "build.repair.attempt",
         "build.repair.patch_applied",
-        "build.repair.done"
+        "build.repair.done",
+        "build.repair.cancelled"
       ]
     },
     "data": { "type": "object" }

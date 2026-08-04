@@ -2,12 +2,20 @@ import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useRef } from 'react'
 import { safeTerminalText } from '../lib/terminal'
-import type { BuildRepairRun } from '../types'
+import type { BuildRepairJob, BuildRepairRun } from '../types'
 
-export function TerminalPanel({ version, fileCount, repairRun }: { version: number; fileCount: number; repairRun?: BuildRepairRun | null }) {
+type TerminalPanelProps = {
+  version: number
+  fileCount: number
+  repairJob?: BuildRepairJob | null
+  repairRun?: BuildRepairRun | null
+}
+
+export function TerminalPanel({ version, fileCount, repairJob, repairRun }: TerminalPanelProps) {
   const host = useRef<HTMLDivElement>(null)
   const terminal = useRef<Terminal | null>(null)
   const renderedRun = useRef<string | null>(null)
+  const renderedJob = useRef<string | null>(null)
 
   useEffect(() => {
     if (!host.current || terminal.current) return
@@ -29,8 +37,19 @@ export function TerminalPanel({ version, fileCount, repairRun }: { version: numb
   }, [])
 
   useEffect(() => {
-    terminal.current?.writeln(`\x1b[90m↻ snapshot v${version} · ${fileCount} files\x1b[0m`)
+    terminal.current?.writeln(`\x1b[90m→ snapshot v${version} · ${fileCount} files\x1b[0m`)
   }, [fileCount, version])
+
+  useEffect(() => {
+    if (!repairJob || renderedJob.current === `${repairJob.id}:${repairJob.status}` || !terminal.current) return
+    renderedJob.current = `${repairJob.id}:${repairJob.status}`
+    if (repairJob.status === 'queued' || repairJob.status === 'running' || repairJob.status === 'cancelling') {
+      terminal.current.writeln(`\x1b[36mrepair job ${repairJob.id.slice(0, 8)} · ${repairJob.status}\x1b[0m`)
+    } else if (!repairJob.run) {
+      const color = repairJob.status === 'cancelled' ? 33 : 31
+      terminal.current.writeln(`\x1b[${color}mrepair job · ${repairJob.status}${repairJob.error ? ` · ${safeTerminalText(repairJob.error)}` : ''}\x1b[0m`)
+    }
+  }, [repairJob])
 
   useEffect(() => {
     if (!repairRun || renderedRun.current === repairRun.id || !terminal.current) return
@@ -41,7 +60,7 @@ export function TerminalPanel({ version, fileCount, repairRun }: { version: numb
       terminal.current?.writeln(`\x1b[${color}m${attempt.build.status === 'succeeded' ? '✓' : '×'} attempt ${attempt.attempt} · ${attempt.build.status} · exit ${attempt.build.exit_code ?? '-'} · ${attempt.build.duration_ms}ms\x1b[0m`)
       if (attempt.build.stdout) terminal.current?.writeln(safeTerminalText(attempt.build.stdout))
       if (attempt.build.stderr) terminal.current?.writeln(safeTerminalText(attempt.build.stderr))
-      if (attempt.applied_version) terminal.current?.writeln(`\x1b[35m↳ incremental repair applied · snapshot v${attempt.applied_version}\x1b[0m`)
+      if (attempt.applied_version) terminal.current?.writeln(`\x1b[35m→ incremental repair applied · snapshot v${attempt.applied_version}\x1b[0m`)
       if (attempt.error) terminal.current?.writeln(`\x1b[31m${safeTerminalText(attempt.error)}\x1b[0m`)
     })
   }, [repairRun])

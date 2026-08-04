@@ -4,7 +4,16 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from atoms_api.api.routes import agent, builds, deployments, health, projects, repairs, usage
+from atoms_api.api.routes import (
+    agent,
+    builds,
+    deployments,
+    health,
+    projects,
+    repair_jobs,
+    repairs,
+    usage,
+)
 from atoms_api.core.config import Settings, get_settings
 from atoms_api.core.errors import AtomsError
 from atoms_api.services.agent import AgentService
@@ -23,6 +32,7 @@ from atoms_api.services.event_bus import (
 )
 from atoms_api.services.llm import DemoProvider, OpenAIResponsesProvider
 from atoms_api.services.repair import BuildRepairService
+from atoms_api.services.repair_jobs import BuildRepairJobManager
 from atoms_api.services.runner import DisabledRunnerClient, HttpRunnerClient, RunnerClient
 from atoms_api.services.shared_context import SharedContextStore
 from atoms_api.services.team import TeamOrchestrator
@@ -105,20 +115,7 @@ def create_app(
     else:
         runner = DisabledRunnerClient()
 
-    @asynccontextmanager
-    async def lifespan(app: FastAPI):
-        if not (await vfs.list_projects(tenant_id=active_settings.dev_tenant_id)):
-            await vfs.create_project(
-                "Welcome project", tenant_id=active_settings.dev_tenant_id
-            )
-        yield
-        await publisher.close()
-
-    app = FastAPI(
-        title="Atoms Platform API",
-        version="0.5.0",
-        lifespan=lifespan,
-    )
+    app = FastAPI(title="Atoms Platform API", version="0.6.0")
     app.state.vfs = vfs
     app.state.authenticator = authenticator
     app.state.usage_meter = usage_meter
@@ -144,6 +141,22 @@ def create_app(
         agent=agent_service,
         publisher=publisher,
     )
+    app.state.build_repair_jobs = BuildRepairJobManager(
+        repairs=app.state.build_repairs,
+        publisher=publisher,
+    )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        if not (await vfs.list_projects(tenant_id=active_settings.dev_tenant_id)):
+            await vfs.create_project(
+                "Welcome project", tenant_id=active_settings.dev_tenant_id
+            )
+        yield
+        await app.state.build_repair_jobs.close()
+        await publisher.close()
+
+    app.router.lifespan_context = lifespan
     app.add_middleware(
         CORSMiddleware,
         allow_origins=active_settings.cors_origin_list,
@@ -166,6 +179,7 @@ def create_app(
     app.include_router(deployments.router, prefix="/api/v1")
     app.include_router(builds.router, prefix="/api/v1")
     app.include_router(repairs.router, prefix="/api/v1")
+    app.include_router(repair_jobs.router, prefix="/api/v1")
     return app
 
 

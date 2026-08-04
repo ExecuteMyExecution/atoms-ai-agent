@@ -1,3 +1,6 @@
+import asyncio
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -8,6 +11,7 @@ from atoms_api.services.agent import PatchProposal
 from atoms_api.services.build import BuildService
 from atoms_api.services.event_bus import MemoryEventPublisher
 from atoms_api.services.repair import BuildRepairService
+from atoms_api.services.repair_jobs import BuildRepairJobManager
 from atoms_api.services.runner import RunnerExecution
 from atoms_api.services.vfs import InMemoryVFS
 
@@ -21,6 +25,27 @@ class ScriptedRunner:
         assert command
         assert timeout_seconds > 0
         return self.executions.pop(0)
+
+
+class BlockingRunner:
+    def __init__(self) -> None:
+        self.started = False
+        self.cancelled = False
+
+    async def run(self, *, files, command, timeout_seconds):
+        del files, command, timeout_seconds
+        self.started = True
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+
+
+class BlockingRepairService:
+    async def repair(self, **kwargs):
+        del kwargs
+        await asyncio.sleep(3600)
 
 
 class FixingAgent:
@@ -64,6 +89,24 @@ def execution(status: str, *, exit_code: int | None, stderr: str = "") -> Runner
         stderr=stderr,
         duration_ms=10,
     )
+
+
+@pytest.mark.asyncio
+async def test_immediate_repair_cancel_converges_before_job_coroutine_starts() -> None:
+    manager = BuildRepairJobManager(
+        repairs=BlockingRepairService(),  # type: ignore[arg-type]
+        publisher=MemoryEventPublisher(),
+    )
+    job = await manager.submit(
+        tenant_id="tenant-a",
+        project_id="project-a",
+        expected_version=1,
+        command=["node", "src/main.js"],
+        timeout_seconds=10,
+        max_attempts=2,
+    )
+    cancelled = await manager.cancel(job.id, tenant_id="tenant-a")
+    assert cancelled.status == "cancelled"
 
 
 @pytest.mark.asyncio
@@ -169,3 +212,59 @@ def test_build_repair_http_contract() -> None:
         assert response.json()["status"] == "succeeded"
         assert len(response.json()["attempts"]) == 2
         assert client.get("/api/v1/build-repairs").json()[0]["id"] == response.json()["id"]
+
+
+def test_background_build_repair_job_completes() -> None:
+    app = create_app(
+        Settings(llm_provider="demo", event_bus_mode="memory"),
+        runner_client=ScriptedRunner([execution("succeeded", exit_code=0)]),
+    )
+    with TestClient(app) as client:
+        project = client.get("/api/v1/projects").json()[0]
+        response = client.post(
+            "/api/v1/build-repair-jobs",
+            json={
+                "project_id": project["id"],
+                "expected_version": project["version"],
+                "command": ["node", "src/main.js"],
+                "timeout_seconds": 10,
+                "max_attempts": 2,
+            },
+        )
+        assert response.status_code == 202
+        job_id = response.json()["id"]
+        for _ in range(50):
+            job = client.get(f"/api/v1/build-repair-jobs/{job_id}").json()
+            if job["status"] == "succeeded":
+                break
+            time.sleep(0.01)
+        assert job["run"]["status"] == "succeeded"
+        assert client.get("/api/v1/build-repair-jobs").json()[0]["id"] == job_id
+
+
+def test_background_build_repair_job_cancels_active_runner() -> None:
+    runner = BlockingRunner()
+    app = create_app(
+        Settings(llm_provider="demo", event_bus_mode="memory"),
+        runner_client=runner,
+    )
+    with TestClient(app) as client:
+        project = client.get("/api/v1/projects").json()[0]
+        job_id = client.post(
+            "/api/v1/build-repair-jobs",
+            json={
+                "project_id": project["id"],
+                "expected_version": project["version"],
+                "command": ["node", "src/main.js"],
+                "timeout_seconds": 30,
+                "max_attempts": 2,
+            },
+        ).json()["id"]
+        for _ in range(50):
+            if runner.started:
+                break
+            time.sleep(0.01)
+        response = client.delete(f"/api/v1/build-repair-jobs/{job_id}")
+        assert response.status_code == 200
+        assert response.json()["status"] == "cancelled"
+        assert runner.cancelled is True
