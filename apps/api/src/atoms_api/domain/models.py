@@ -1,0 +1,171 @@
+from datetime import datetime
+from enum import StrEnum
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+
+class CreateOperation(BaseModel):
+    type: Literal["create"]
+    path: str
+    content: str
+
+
+class ReplaceOperation(BaseModel):
+    type: Literal["replace"]
+    path: str
+    old_text: str = Field(min_length=1)
+    new_text: str
+
+
+class DeleteOperation(BaseModel):
+    type: Literal["delete"]
+    path: str
+    expected_sha256: str | None = None
+
+
+PatchOperation = Annotated[
+    CreateOperation | ReplaceOperation | DeleteOperation,
+    Field(discriminator="type"),
+]
+
+
+class PatchRequest(BaseModel):
+    base_version: int = Field(ge=1)
+    operations: list[PatchOperation] = Field(min_length=1, max_length=100)
+    message: str = Field(default="Apply incremental patch", max_length=200)
+
+    @model_validator(mode="after")
+    def unique_paths(self) -> "PatchRequest":
+        paths = [operation.path for operation in self.operations]
+        if len(paths) != len(set(paths)):
+            raise ValueError("A patch may touch each path at most once")
+        return self
+
+
+class FileRecord(BaseModel):
+    path: str
+    content: str
+    sha256: str
+
+
+class ProjectResponse(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    version: int
+    files: list[FileRecord]
+
+
+class ProjectSummary(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    version: int
+    file_count: int
+
+
+class CreateProjectRequest(BaseModel):
+    name: str = Field(default="Untitled project", min_length=1, max_length=80)
+
+
+class SnapshotResponse(BaseModel):
+    id: str
+    version: int
+    message: str
+    created_at: datetime
+
+
+class ChatRequest(BaseModel):
+    project_id: str
+    message: str = Field(min_length=1, max_length=20_000)
+
+
+class AgentRole(StrEnum):
+    TEAM_LEADER = "team_leader"
+    PRODUCT_MANAGER = "product_manager"
+    ARCHITECT = "architect"
+    UI_DESIGNER = "ui_designer"
+    ENGINEER = "engineer"
+    QA_ENGINEER = "qa_engineer"
+
+
+class TaskStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class AgentTaskResponse(BaseModel):
+    id: str
+    title: str
+    role: AgentRole
+    dependencies: list[str]
+    status: TaskStatus = TaskStatus.PENDING
+    result: str | None = None
+
+
+class AgentMessageResponse(BaseModel):
+    role: AgentRole
+    task_id: str
+    content: str
+    created_at: datetime
+
+
+class TeamRunRequest(BaseModel):
+    project_id: str
+    message: str = Field(min_length=1, max_length=20_000)
+
+
+class TeamRunResponse(BaseModel):
+    id: str
+    tenant_id: str
+    project_id: str
+    user_request: str
+    status: Literal["running", "completed", "failed"]
+    tasks: list[AgentTaskResponse]
+    messages: list[AgentMessageResponse]
+    created_at: datetime
+    completed_at: datetime | None = None
+
+
+class UsageRecordResponse(BaseModel):
+    id: str
+    tenant_id: str
+    project_id: str | None
+    provider: str
+    model: str
+    operation: str
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    estimated: bool
+    created_at: datetime
+
+
+class UsageSummaryResponse(BaseModel):
+    tenant_id: str
+    period: str
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    monthly_limit: int
+    remaining_tokens: int
+
+
+class CreateDeploymentRequest(BaseModel):
+    project_id: str
+    expected_version: int = Field(ge=1)
+
+
+class DeploymentResponse(BaseModel):
+    id: str
+    tenant_id: str
+    project_id: str
+    project_version: int
+    status: Literal["published", "failed"]
+    domain: str
+    url: str
+    artifact_key: str
+    created_at: datetime

@@ -1,0 +1,38 @@
+import json
+
+import pytest
+
+from atoms_api.services.agent import AgentService
+from atoms_api.services.llm import DemoProvider
+from atoms_api.services.patch_parser import parse_patch_proposal
+from atoms_api.services.vfs import InMemoryVFS
+
+
+def test_patch_parser_uses_last_valid_patch_block() -> None:
+    text = """Proposed update.
+```atoms-patch
+{"base_version":3,"message":"edit","operations":[{"type":"create","path":"a.txt","content":"hello"}]}
+```"""
+    patch = parse_patch_proposal(text)
+    assert patch is not None
+    assert patch.base_version == 3
+    assert patch.operations[0].path == "a.txt"
+
+
+@pytest.mark.asyncio
+async def test_agent_stream_emits_deltas_patch_and_done() -> None:
+    vfs = InMemoryVFS()
+    project = await vfs.create_project("Agent test")
+    service = AgentService(vfs=vfs, provider=DemoProvider())
+
+    output = "".join([chunk async for chunk in service.stream_chat(project.id, "Improve copy")])
+
+    assert "event: stream.started" in output
+    assert "event: message.delta" in output
+    assert "event: patch.proposed" in output
+    assert "event: stream.done" in output
+    patch_frame = next(
+        frame for frame in output.split("\n\n") if frame.startswith("event: patch.proposed")
+    )
+    patch_line = next(line for line in patch_frame.splitlines() if line.startswith("data: "))
+    assert json.loads(patch_line.removeprefix("data: "))["base_version"] == 1

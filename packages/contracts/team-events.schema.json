@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://atoms.local/contracts/team-events.schema.json",
+  "title": "Multi-agent team SSE event",
+  "type": "object",
+  "required": ["event", "data"],
+  "properties": {
+    "event": {
+      "enum": [
+        "team.started",
+        "task.created",
+        "task.status",
+        "agent.started",
+        "agent.message.delta",
+        "agent.message",
+        "agent.communication",
+        "patch.proposed",
+        "team.done",
+        "team.error"
+      ]
+    },
+    "data": { "type": "object" }
+  },
+  "$defs": {
+    "role": {
+      "enum": [
+        "team_leader",
+        "product_manager",
+        "architect",
+        "ui_designer",
+        "engineer",
+        "qa_engineer"
+      ]
+    },
+    "task": {
+      "type": "object",
+      "required": ["id", "title", "role", "dependencies", "status"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "role": { "$ref": "#/$defs/role" },
+        "dependencies": { "type": "array", "items": { "type": "string" } },
+        "status": { "enum": ["pending", "running", "completed", "failed"] },
+        "result": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

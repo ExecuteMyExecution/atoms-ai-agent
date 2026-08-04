@@ -1,0 +1,13 @@
+packages:
+  - apps/web
+
+# This lockfile is generated and reviewed in-repo. Skip registry metadata
+# revalidation so local/CI commands remain deterministic and offline-capable.
+trustLockfile: true
+
+# Do not let `pnpm run` silently launch an install. Dependency installation is
+# an explicit step; test/build commands must stay network-free.
+verifyDepsBeforeRun: false
+
+allowBuilds:
+  esbuild: true

@@ -1,0 +1,88 @@
+import type { AgentEvent, Deployment, Patch, Project, ProjectSummary, UsageSummary } from '../types'
+
+const API_URL = import.meta.env.VITE_API_URL ?? '/api/v1'
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...init?.headers },
+  })
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null)
+    throw new Error(payload?.error?.message ?? `Request failed (${response.status})`)
+  }
+  return response.json() as Promise<T>
+}
+
+export const api = {
+  listProjects: () => request<ProjectSummary[]>('/projects'),
+  createProject: (name: string) =>
+    request<Project>('/projects', { method: 'POST', body: JSON.stringify({ name }) }),
+  getProject: (id: string) => request<Project>(`/projects/${id}`),
+  applyPatch: (id: string, patch: Patch) =>
+    request<Project>(`/projects/${id}/patches`, {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    }),
+  rollback: (id: string, snapshotId: string) =>
+    request<Project>(`/projects/${id}/snapshots/${snapshotId}/rollback`, { method: 'POST' }),
+  getUsage: () => request<UsageSummary>('/usage'),
+  deploy: (projectId: string, expectedVersion: number) =>
+    request<Deployment>('/deployments', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, expected_version: expectedVersion }),
+    }),
+}
+
+export async function streamAgent(
+  projectId: string,
+  message: string,
+  onEvent: (event: AgentEvent) => void,
+): Promise<void> {
+  return streamEndpoint('/agent/chat', projectId, message, onEvent)
+}
+
+export async function streamTeam(
+  projectId: string,
+  message: string,
+  onEvent: (event: AgentEvent) => void,
+): Promise<void> {
+  return streamEndpoint('/agent/team', projectId, message, onEvent)
+}
+
+async function streamEndpoint(
+  path: string,
+  projectId: string,
+  message: string,
+  onEvent: (event: AgentEvent) => void,
+): Promise<void> {
+  const response = await fetch(`${API_URL}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({ project_id: projectId, message }),
+  })
+  if (!response.ok || !response.body) throw new Error(`Agent request failed (${response.status})`)
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (true) {
+    const { value, done } = await reader.read()
+    buffer += decoder.decode(value, { stream: !done })
+    const frames = buffer.split('\n\n')
+    buffer = frames.pop() ?? ''
+    for (const frame of frames) {
+      const eventLine = frame.split('\n').find((line) => line.startsWith('event: '))
+      const dataLines = frame
+        .split('\n')
+        .filter((line) => line.startsWith('data: '))
+        .map((line) => line.slice(6))
+      if (!eventLine || !dataLines.length) continue
+      onEvent({
+        event: eventLine.slice(7) as AgentEvent['event'],
+        data: JSON.parse(dataLines.join('\n')) as Record<string, unknown>,
+      })
+    }
+    if (done) break
+  }
+}

@@ -1,0 +1,111 @@
+from urllib.parse import urlparse
+
+import pytest
+from fastapi.testclient import TestClient
+
+from atoms_api.core.config import Settings
+from atoms_api.core.errors import NotFoundError, QuotaExceededError, VersionConflictError
+from atoms_api.main import create_app
+from atoms_api.services.deployment import InMemoryArtifactStore, StaticDeploymentService
+from atoms_api.services.usage import UsageMeter
+from atoms_api.services.vfs import InMemoryVFS
+
+
+@pytest.mark.asyncio
+async def test_vfs_hides_projects_from_other_tenants() -> None:
+    vfs = InMemoryVFS()
+    project = await vfs.create_project("Private", tenant_id="tenant-a")
+
+    assert [item.id for item in await vfs.list_projects(tenant_id="tenant-a")] == [project.id]
+    assert await vfs.list_projects(tenant_id="tenant-b") == []
+    with pytest.raises(NotFoundError):
+        await vfs.get_project(project.id, tenant_id="tenant-b")
+
+
+@pytest.mark.asyncio
+async def test_usage_meter_enforces_monthly_quota() -> None:
+    meter = UsageMeter(monthly_limit=10)
+    await meter.record(
+        tenant_id="tenant-a",
+        project_id="project-a",
+        provider="demo",
+        model="demo",
+        operation="engineer",
+        input_tokens=6,
+        output_tokens=3,
+    )
+
+    summary = await meter.summary("tenant-a")
+    assert summary.total_tokens == 9
+    assert summary.remaining_tokens == 1
+    with pytest.raises(QuotaExceededError):
+        await meter.ensure_capacity("tenant-a", 2)
+
+
+@pytest.mark.asyncio
+async def test_static_deployment_is_versioned_and_never_executes_server_code() -> None:
+    vfs = InMemoryVFS()
+    project = await vfs.create_project("Deploy", tenant_id="tenant-a")
+    artifacts = InMemoryArtifactStore()
+    service = StaticDeploymentService(
+        vfs=vfs,
+        artifacts=artifacts,
+        base_url="http://test/api/v1/sites",
+    )
+
+    deployment = await service.deploy(
+        tenant_id="tenant-a", project_id=project.id, expected_version=1
+    )
+    _, content = await service.get_public_artifact(deployment.url.rsplit("/", 1)[-1])
+    assert deployment.status == "published"
+    assert b"Content-Security-Policy" in content
+    assert b"Build at the speed of thought" in content
+    with pytest.raises(VersionConflictError):
+        await service.deploy(
+            tenant_id="tenant-a", project_id=project.id, expected_version=2
+        )
+
+
+def test_platform_http_usage_deployment_and_tenant_contracts() -> None:
+    app = create_app(
+        Settings(
+            llm_provider="demo",
+            event_bus_mode="memory",
+            token_monthly_limit=1_000_000,
+            deployment_base_url="http://testserver/api/v1/sites",
+        )
+    )
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/v1/projects",
+            headers={"X-Atoms-Tenant": "tenant-a"},
+            json={"name": "Tenant A"},
+        )
+        assert created.status_code == 201
+        project = created.json()
+        assert project["tenant_id"] == "tenant-a"
+        assert client.get(
+            "/api/v1/projects", headers={"X-Atoms-Tenant": "tenant-b"}
+        ).json() == []
+
+        team = client.post(
+            "/api/v1/agent/team",
+            headers={"X-Atoms-Tenant": "tenant-a"},
+            json={"project_id": project["id"], "message": "Improve the hero"},
+        )
+        assert team.status_code == 200
+        usage = client.get(
+            "/api/v1/usage", headers={"X-Atoms-Tenant": "tenant-a"}
+        ).json()
+        assert usage["total_tokens"] > 0
+
+        published = client.post(
+            "/api/v1/deployments",
+            headers={"X-Atoms-Tenant": "tenant-a"},
+            json={"project_id": project["id"], "expected_version": 1},
+        )
+        assert published.status_code == 201
+        site_path = urlparse(published.json()["url"]).path
+        site = client.get(site_path)
+        assert site.status_code == 200
+        assert "default-src 'none'" in site.headers["content-security-policy"]

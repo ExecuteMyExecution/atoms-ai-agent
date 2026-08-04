@@ -1,0 +1,79 @@
+# Atoms AI Platform — architecture
+
+## Repository map
+
+```text
+.
+├── apps
+│   ├── api                         # FastAPI application
+│   │   ├── src/atoms_api
+│   │   │   ├── api/routes          # HTTP and SSE interface
+│   │   │   ├── core                # configuration and errors
+│   │   │   ├── domain              # API/domain contracts
+│   │   │   ├── services            # Agent, patch parser and VFS
+│   │   │   └── main.py             # composition root
+│   │   └── tests                    # unit and API tests
+│   └── web                          # React Web IDE
+│       └── src
+│           ├── components           # IDE panes
+│           ├── lib                  # API/SSE/preview utilities
+│           └── state                # project state
+├── packages/contracts              # cross-runtime event contract
+├── supabase/migrations             # tenant schema and RLS policies
+├── infra                           # future Kubernetes assets
+├── docker-compose.yml              # local platform dependencies
+└── README.md
+```
+
+## Stage 2 multi-agent data flow
+
+```mermaid
+flowchart LR
+    U["Developer prompt"] --> W["React Web IDE"]
+    W -->|"POST + SSE"| A["FastAPI Team API"]
+    A --> L["Team Leader"]
+    L --> PM["Product Manager"]
+    PM --> AR["Architect"]
+    PM --> UI["UI/UX Designer"]
+    AR --> E["Engineer"]
+    UI --> E
+    E --> QA["QA Engineer"]
+    QA --> R["Leader Review"]
+    L & PM & AR & UI & E & QA & R -->|"events + handoffs"| B["Redis Pub/Sub"]
+    L & PM & AR & UI & E & QA & R --> C["Shared run context"]
+    A --> P["Unified LLM provider"]
+    P --> A
+    A -->|"team SSE events"| W
+    W -->|"approved incremental patch"| V["Transactional VFS"]
+    V --> S["Immutable snapshot"]
+    V --> W
+    W -->|"HTML/CSS/JS srcDoc"| I["sandboxed iframe"]
+```
+
+Agents never write files directly. LangGraph executes a validated DAG and every role reads the same immutable project-version snapshot. The Engineer proposes typed operations; the client explicitly applies them against `base_version`. A replace operation carries the exact old fragment, so stale or ambiguous edits fail atomically. Every successful patch creates an immutable VFS snapshot.
+
+## Orchestration and communication
+
+- `TaskDAG` validates unique ids, dependency existence and cycle freedom before execution.
+- LangGraph maps the validated plan to seven nodes. Architecture and UI/UX design run in parallel after product specification; implementation waits for both, then QA validation gates final leader review.
+- `SharedContextStore` is the run blackboard for task status and role messages. It is process-local in stage 2 and intentionally exposes an adapter-friendly interface for stage 3 persistence.
+- Every lifecycle event is published to tenant-scoped `atoms:tenants:{tenant_id}:projects:{project_id}:agents` and `atoms:tenants:{tenant_id}:runs:{run_id}` channels. If Redis is unavailable, `ResilientEventPublisher` falls back to memory without interrupting the workflow.
+
+## Stage 3 platform boundary
+
+- `DevelopmentAuthenticator` keeps local setup credential-free. `SupabaseJWTAuthenticator` verifies asymmetric access tokens through JWKS and accepts tenant selection only from signed `app_metadata` memberships.
+- Every project and run lookup carries `tenant_id`; cross-tenant identifiers deliberately return `404` to avoid existence disclosure.
+- `MeteredLLMProvider` applies a monthly quota before and during streaming, then records provider, model, operation, project and estimated input/output tokens. Provider-reported usage can later reconcile the estimate.
+- Static deployments compile the same browser-only HTML/CSS/JavaScript artifact as preview, enforce version guards, attach a restrictive CSP and store immutable artifacts in MinIO with a memory fallback for local development.
+- Supabase migrations define tenants, memberships, projects, files, snapshots, agent runs, deployments and token usage with RLS enabled on every tenant-owned table.
+- SSE remains the browser transport. Redis is internal service-to-service communication and never exposes credentials to the browser.
+
+## Security boundary
+
+Stage 1 preview executes only browser HTML/CSS/JavaScript in an iframe with `sandbox="allow-scripts"`. It receives no same-origin permission, form permission, top navigation or popup permission. Server-side package installation and arbitrary command execution are intentionally absent until a Docker/WebContainers runner with CPU, memory, network, filesystem and lifetime policies is introduced.
+
+## Evolution path
+
+- Stage 2 now includes LangGraph orchestration, Redis Pub/Sub events, validated task DAGs and shared VFS/context adapters.
+- Stage 3 foundation now includes tenant-scoped auth/RLS, metering, MinIO artifacts and immutable static deployments. Durable Supabase repositories and isolated build workers remain the next adapters.
+- Provider adapters keep the HTTP/SSE contract stable while OpenAI, Claude, Gemini and DeepSeek are added behind a gateway.

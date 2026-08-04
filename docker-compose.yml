@@ -1,0 +1,96 @@
+name: atoms-platform
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-atoms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-atoms}
+      POSTGRES_DB: ${POSTGRES_DB:-atoms}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-atoms} -d ${POSTGRES_DB:-atoms}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-atoms}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-atoms-development-only}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  api:
+    build:
+      context: ./apps/api
+    environment:
+      APP_ENV: development
+      CORS_ORIGINS: http://localhost:5173
+      LLM_PROVIDER: ${LLM_PROVIDER:-demo}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.6}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-atoms}:${POSTGRES_PASSWORD:-atoms}@postgres:5432/${POSTGRES_DB:-atoms}
+      REDIS_URL: redis://redis:6379/0
+      EVENT_BUS_MODE: auto
+      EVENT_PUBLISH_TIMEOUT: 0.25
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-atoms}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-atoms-development-only}
+      S3_BUCKET: deployment-artifacts
+      ARTIFACT_STORE_MODE: minio
+      AUTH_MODE: ${AUTH_MODE:-development}
+      DEV_USER_ID: ${DEV_USER_ID:-local-user}
+      DEV_TENANT_ID: ${DEV_TENANT_ID:-local-tenant}
+      SUPABASE_URL: ${SUPABASE_URL:-http://host.docker.internal:54321}
+      SUPABASE_JWT_ISSUER: ${SUPABASE_JWT_ISSUER:-http://localhost:54321/auth/v1}
+      SUPABASE_JWT_AUDIENCE: ${SUPABASE_JWT_AUDIENCE:-authenticated}
+      TOKEN_MONTHLY_LIMIT: ${TOKEN_MONTHLY_LIMIT:-1000000}
+      TOKEN_DEFAULT_OUTPUT_BUDGET: ${TOKEN_DEFAULT_OUTPUT_BUDGET:-4096}
+      DEPLOYMENT_BASE_URL: ${DEPLOYMENT_BASE_URL:-http://localhost:8000/api/v1/sites}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_API_URL: /api/v1
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:

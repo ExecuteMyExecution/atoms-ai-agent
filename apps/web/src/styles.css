@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * { @apply border-line; }
+  html, body, #root { @apply h-full; }
+  body { @apply m-0 overflow-hidden bg-ink font-sans antialiased; }
+  button { @apply transition-colors; }
+}
+
+@layer components {
+  .top-action { @apply flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] text-slate-500 hover:bg-white/5 hover:text-slate-200; }
+  .tree-row { @apply flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[11px] text-slate-400 hover:bg-white/[0.04] hover:text-slate-200; }
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #2a303b; border: 2px solid transparent; background-clip: padding-box; border-radius: 999px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@keyframes workspace-panel-in {
+  from { opacity: .5; transform: translateX(28px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.workspace-panel-enter { animation: workspace-panel-in 180ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-panel-enter { animation: none; }
+}

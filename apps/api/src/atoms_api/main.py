@@ -1,0 +1,145 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from atoms_api.api.routes import agent, deployments, health, projects, usage
+from atoms_api.core.config import Settings, get_settings
+from atoms_api.core.errors import AtomsError
+from atoms_api.services.agent import AgentService
+from atoms_api.services.auth import DevelopmentAuthenticator, SupabaseJWTAuthenticator
+from atoms_api.services.deployment import (
+    InMemoryArtifactStore,
+    MinioArtifactStore,
+    ResilientArtifactStore,
+    StaticDeploymentService,
+)
+from atoms_api.services.event_bus import (
+    MemoryEventPublisher,
+    RedisEventPublisher,
+    ResilientEventPublisher,
+)
+from atoms_api.services.llm import DemoProvider, OpenAIResponsesProvider
+from atoms_api.services.shared_context import SharedContextStore
+from atoms_api.services.team import TeamOrchestrator
+from atoms_api.services.usage import MeteredLLMProvider, UsageMeter
+from atoms_api.services.vfs import InMemoryVFS
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    active_settings = settings or get_settings()
+    vfs = InMemoryVFS()
+
+    if active_settings.llm_provider == "openai":
+        if not active_settings.openai_api_key:
+            raise RuntimeError("OPENAI_API_KEY is required when LLM_PROVIDER=openai")
+        base_provider = OpenAIResponsesProvider(
+            api_key=active_settings.openai_api_key,
+            model=active_settings.openai_model,
+        )
+    else:
+        base_provider = DemoProvider()
+
+    usage_meter = UsageMeter(monthly_limit=active_settings.token_monthly_limit)
+    provider = MeteredLLMProvider(
+        provider=base_provider,
+        meter=usage_meter,
+        provider_name=active_settings.llm_provider,
+        model=active_settings.openai_model if active_settings.llm_provider == "openai" else "demo",
+        default_output_budget=active_settings.token_default_output_budget,
+    )
+
+    if active_settings.auth_mode == "supabase":
+        authenticator = SupabaseJWTAuthenticator(
+            jwks_url=(
+                f"{active_settings.supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
+            ),
+            issuer=active_settings.supabase_jwt_issuer,
+            audience=active_settings.supabase_jwt_audience,
+        )
+    else:
+        authenticator = DevelopmentAuthenticator(
+            user_id=active_settings.dev_user_id,
+            tenant_id=active_settings.dev_tenant_id,
+        )
+
+    memory_publisher = MemoryEventPublisher()
+    if active_settings.event_bus_mode == "memory":
+        publisher = memory_publisher
+    else:
+        publisher = ResilientEventPublisher(
+            primary=RedisEventPublisher(active_settings.redis_url),
+            fallback=memory_publisher,
+            timeout_seconds=active_settings.event_publish_timeout,
+        )
+    context_store = SharedContextStore()
+    memory_artifacts = InMemoryArtifactStore()
+    if active_settings.artifact_store_mode == "minio":
+        artifacts = ResilientArtifactStore(
+            primary=MinioArtifactStore(
+                endpoint=active_settings.s3_endpoint,
+                access_key=active_settings.s3_access_key,
+                secret_key=active_settings.s3_secret_key,
+                bucket=active_settings.s3_bucket,
+            ),
+            fallback=memory_artifacts,
+        )
+    else:
+        artifacts = memory_artifacts
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if not (await vfs.list_projects(tenant_id=active_settings.dev_tenant_id)):
+            await vfs.create_project(
+                "Welcome project", tenant_id=active_settings.dev_tenant_id
+            )
+        yield
+        await publisher.close()
+
+    app = FastAPI(
+        title="Atoms Platform API",
+        version="0.3.0",
+        lifespan=lifespan,
+    )
+    app.state.vfs = vfs
+    app.state.authenticator = authenticator
+    app.state.usage_meter = usage_meter
+    app.state.agent = AgentService(vfs=vfs, provider=provider)
+    app.state.context_store = context_store
+    app.state.event_publisher = publisher
+    app.state.team = TeamOrchestrator(
+        vfs=vfs,
+        provider=provider,
+        context_store=context_store,
+        publisher=publisher,
+    )
+    app.state.deployments = StaticDeploymentService(
+        vfs=vfs,
+        artifacts=artifacts,
+        base_url=active_settings.deployment_base_url,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=active_settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.exception_handler(AtomsError)
+    async def atoms_error_handler(_: Request, error: AtomsError) -> JSONResponse:
+        return JSONResponse(
+            status_code=error.status_code,
+            content={"error": {"code": error.code, "message": error.message}},
+        )
+
+    app.include_router(health.router, prefix="/api/v1")
+    app.include_router(projects.router, prefix="/api/v1")
+    app.include_router(agent.router, prefix="/api/v1")
+    app.include_router(usage.router, prefix="/api/v1")
+    app.include_router(deployments.router, prefix="/api/v1")
+    return app
+
+
+app = create_app()

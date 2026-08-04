@@ -1,0 +1,214 @@
+import asyncio
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from io import BytesIO
+from typing import Protocol
+from uuid import uuid4
+
+from atoms_api.core.errors import AtomsError, NotFoundError, VersionConflictError
+from atoms_api.domain.models import DeploymentResponse
+from atoms_api.services.vfs import InMemoryVFS
+
+PREVIEW_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src data: blob:; font-src data:; connect-src 'none'; media-src data: blob:; "
+    "frame-src 'none'; base-uri 'none'; form-action 'none'"
+)
+
+
+class ArtifactStore(Protocol):
+    async def put(self, key: str, content: bytes) -> None: ...
+
+    async def get(self, key: str) -> bytes: ...
+
+
+class InMemoryArtifactStore:
+    def __init__(self) -> None:
+        self._objects: dict[str, bytes] = {}
+        self._lock = asyncio.Lock()
+
+    async def put(self, key: str, content: bytes) -> None:
+        async with self._lock:
+            self._objects[key] = content
+
+    async def get(self, key: str) -> bytes:
+        async with self._lock:
+            try:
+                return self._objects[key]
+            except KeyError as error:
+                raise NotFoundError("Deployment artifact not found") from error
+
+
+class MinioArtifactStore:
+    def __init__(
+        self,
+        *,
+        endpoint: str,
+        access_key: str,
+        secret_key: str,
+        bucket: str,
+    ) -> None:
+        from minio import Minio
+
+        secure = endpoint.startswith("https://")
+        host = endpoint.removeprefix("https://").removeprefix("http://").rstrip("/")
+        self._client = Minio(
+            host,
+            access_key=access_key,
+            secret_key=secret_key,
+            secure=secure,
+        )
+        self._bucket = bucket
+        self._bucket_ready = False
+        self._lock = asyncio.Lock()
+
+    async def _ensure_bucket(self) -> None:
+        async with self._lock:
+            if self._bucket_ready:
+                return
+            exists = await asyncio.to_thread(self._client.bucket_exists, self._bucket)
+            if not exists:
+                await asyncio.to_thread(self._client.make_bucket, self._bucket)
+            self._bucket_ready = True
+
+    async def put(self, key: str, content: bytes) -> None:
+        await self._ensure_bucket()
+        await asyncio.to_thread(
+            self._client.put_object,
+            self._bucket,
+            key,
+            BytesIO(content),
+            len(content),
+            content_type="text/html; charset=utf-8",
+        )
+
+    async def get(self, key: str) -> bytes:
+        await self._ensure_bucket()
+
+        def read_object() -> bytes:
+            response = self._client.get_object(self._bucket, key)
+            try:
+                return response.read()
+            finally:
+                response.close()
+                response.release_conn()
+
+        return await asyncio.to_thread(read_object)
+
+
+class ResilientArtifactStore:
+    def __init__(self, *, primary: ArtifactStore, fallback: ArtifactStore) -> None:
+        self._primary = primary
+        self._fallback = fallback
+        self.degraded = False
+
+    async def _with_fallback(
+        self,
+        primary_call: Callable[[], Awaitable[bytes]],
+        fallback_call: Callable[[], Awaitable[bytes]],
+    ) -> bytes:
+        if not self.degraded:
+            try:
+                return await primary_call()
+            except Exception:  # noqa: BLE001 - storage outage must preserve local development
+                self.degraded = True
+        return await fallback_call()
+
+    async def put(self, key: str, content: bytes) -> None:
+        await self._fallback.put(key, content)
+        if self.degraded:
+            return
+        try:
+            await self._primary.put(key, content)
+        except Exception:  # noqa: BLE001 - storage outage must preserve local development
+            self.degraded = True
+
+    async def get(self, key: str) -> bytes:
+        return await self._with_fallback(
+            lambda: self._primary.get(key),
+            lambda: self._fallback.get(key),
+        )
+
+
+class StaticDeploymentService:
+    """Publishes browser-only artifacts; it never executes project code on the server."""
+
+    def __init__(
+        self,
+        *,
+        vfs: InMemoryVFS,
+        artifacts: ArtifactStore,
+        base_url: str,
+        max_artifact_bytes: int = 2_000_000,
+    ) -> None:
+        self._vfs = vfs
+        self._artifacts = artifacts
+        self._base_url = base_url.rstrip("/")
+        self._max_artifact_bytes = max_artifact_bytes
+        self._deployments: dict[str, DeploymentResponse] = {}
+        self._lock = asyncio.Lock()
+
+    async def deploy(
+        self, *, tenant_id: str, project_id: str, expected_version: int
+    ) -> DeploymentResponse:
+        project = await self._vfs.get_project(project_id, tenant_id=tenant_id)
+        if project.version != expected_version:
+            raise VersionConflictError(expected_version, project.version)
+        html = self._build_html({item.path: item.content for item in project.files})
+        payload = html.encode("utf-8")
+        if len(payload) > self._max_artifact_bytes:
+            raise AtomsError(
+                "Static deployment artifact exceeds the 2 MB development limit",
+                code="artifact_too_large",
+                status_code=413,
+            )
+
+        deployment_id = uuid4().hex
+        slug = f"{project.id[:10]}-v{project.version}-{deployment_id[:6]}"
+        artifact_key = f"{tenant_id}/{project.id}/{deployment_id}/index.html"
+        await self._artifacts.put(artifact_key, payload)
+        deployment = DeploymentResponse(
+            id=deployment_id,
+            tenant_id=tenant_id,
+            project_id=project.id,
+            project_version=project.version,
+            status="published",
+            domain=f"{slug}.atoms.local",
+            url=f"{self._base_url}/{slug}",
+            artifact_key=artifact_key,
+            created_at=datetime.now(UTC),
+        )
+        async with self._lock:
+            self._deployments[slug] = deployment
+        return deployment.model_copy(deep=True)
+
+    async def list_deployments(self, tenant_id: str) -> list[DeploymentResponse]:
+        async with self._lock:
+            return [
+                item.model_copy(deep=True)
+                for item in sorted(
+                    self._deployments.values(), key=lambda record: record.created_at, reverse=True
+                )
+                if item.tenant_id == tenant_id
+            ]
+
+    async def get_public_artifact(self, slug: str) -> tuple[DeploymentResponse, bytes]:
+        async with self._lock:
+            try:
+                deployment = self._deployments[slug]
+            except KeyError as error:
+                raise NotFoundError("Deployment not found") from error
+        content = await self._artifacts.get(deployment.artifact_key)
+        return deployment.model_copy(deep=True), content
+
+    @staticmethod
+    def _build_html(files: dict[str, str]) -> str:
+        html = files.get(
+            "index.html", "<!doctype html><html><head></head><body></body></html>"
+        )
+        styles = files.get("src/styles.css", "").replace("</style", "<\\/style")
+        script = files.get("src/main.js", "").replace("</script", "<\\/script")
+        head = f'<meta http-equiv="Content-Security-Policy" content="{PREVIEW_CSP}"><style>{styles}</style>'
+        body = f"<script>{script}</script>"
+        html = html.replace("</head>", f"{head}</head>", 1) if "</head>" in html else head + html
+        return html.replace("</body>", f"{body}</body>", 1) if "</body>" in html else html + body

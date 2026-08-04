@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://atoms.local/contracts/agent-events.schema.json",
+  "title": "Agent SSE event",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "const": "message.delta" },
+        "data": {
+          "type": "object",
+          "required": ["delta"],
+          "properties": { "delta": { "type": "string" } }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "const": "patch.proposed" },
+        "data": { "$ref": "#/$defs/patch" }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "enum": ["stream.started", "stream.done", "stream.error"] },
+        "data": { "type": "object" }
+      }
+    }
+  ],
+  "$defs": {
+    "patch": {
+      "type": "object",
+      "required": ["base_version", "operations"],
+      "properties": {
+        "base_version": { "type": "integer", "minimum": 1 },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type", "path"],
+            "properties": {
+              "type": { "enum": ["create", "replace", "delete"] },
+              "path": { "type": "string" },
+              "content": { "type": "string" },
+              "old_text": { "type": "string" },
+              "new_text": { "type": "string" },
+              "expected_sha256": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
