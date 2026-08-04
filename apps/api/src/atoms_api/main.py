@@ -4,11 +4,12 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from atoms_api.api.routes import agent, deployments, health, projects, usage
+from atoms_api.api.routes import agent, builds, deployments, health, projects, usage
 from atoms_api.core.config import Settings, get_settings
 from atoms_api.core.errors import AtomsError
 from atoms_api.services.agent import AgentService
 from atoms_api.services.auth import DevelopmentAuthenticator, SupabaseJWTAuthenticator
+from atoms_api.services.build import BuildService
 from atoms_api.services.deployment import (
     InMemoryArtifactStore,
     MinioArtifactStore,
@@ -21,13 +22,17 @@ from atoms_api.services.event_bus import (
     ResilientEventPublisher,
 )
 from atoms_api.services.llm import DemoProvider, OpenAIResponsesProvider
+from atoms_api.services.runner import DisabledRunnerClient, HttpRunnerClient, RunnerClient
 from atoms_api.services.shared_context import SharedContextStore
 from atoms_api.services.team import TeamOrchestrator
 from atoms_api.services.usage import MeteredLLMProvider, UsageMeter
 from atoms_api.services.vfs import InMemoryVFS
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    runner_client: RunnerClient | None = None,
+) -> FastAPI:
     active_settings = settings or get_settings()
     vfs = InMemoryVFS()
 
@@ -88,6 +93,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     else:
         artifacts = memory_artifacts
 
+    if runner_client is not None:
+        runner = runner_client
+    elif active_settings.runner_url:
+        runner = HttpRunnerClient(
+            base_url=active_settings.runner_url,
+            token=active_settings.runner_shared_token,
+            request_timeout=active_settings.runner_request_timeout,
+        )
+    else:
+        runner = DisabledRunnerClient()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if not (await vfs.list_projects(tenant_id=active_settings.dev_tenant_id)):
@@ -99,7 +115,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Atoms Platform API",
-        version="0.3.0",
+        version="0.4.0",
         lifespan=lifespan,
     )
     app.state.vfs = vfs
@@ -119,6 +135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         artifacts=artifacts,
         base_url=active_settings.deployment_base_url,
     )
+    app.state.builds = BuildService(vfs=vfs, runner=runner)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=active_settings.cors_origin_list,
@@ -139,6 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(agent.router, prefix="/api/v1")
     app.include_router(usage.router, prefix="/api/v1")
     app.include_router(deployments.router, prefix="/api/v1")
+    app.include_router(builds.router, prefix="/api/v1")
     return app
 
 

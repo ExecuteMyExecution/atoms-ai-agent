@@ -99,11 +99,24 @@ Vite 会把 `/api` 代理到 `http://localhost:8000`。
 
 ```bash
 python -m pytest apps/api/tests
+python -m pytest apps/runner/tests
 pnpm --dir apps/web test
 pnpm --dir apps/web build
 ```
 
-后端测试覆盖 DAG 校验、LangGraph 团队执行、Redis 降级、租户隔离、Token 配额、静态部署、事务补丁、版本冲突、快照恢复和 SSE 契约；前端测试覆盖 CSP 预览组装与最小增量编辑计算。
+后端测试覆盖 DAG 校验、LangGraph 团队执行、Redis 降级、租户隔离、Token 配额、静态部署、Runner 策略、事务补丁、版本冲突、快照恢复和 SSE 契约；前端测试覆盖 CSP 预览组装与最小增量编辑计算。
+
+## 隔离构建 Runner（实验性）
+
+API 已提供 `POST /api/v1/builds` 和 `GET /api/v1/builds`。默认不配置 `RUNNER_URL`，因此服务端代码执行保持关闭。启用本地 Docker Runner 前，先预拉取并审核允许使用的镜像，然后设置：
+
+```bash
+RUNNER_URL=http://runner:8080 docker compose --profile sandbox up --build
+```
+
+API 只向 Runner 发送当前租户项目的固定版本快照和 argv 数组。Runner 拒绝路径穿越、重复/超限文件及非白名单程序；任务容器使用非 root 用户、无网络、只读根文件系统、临时工作区、全部 capability 删除、`no-new-privileges`、CPU/内存/PID 限制、超时回收和输出截断。它不会通过 shell 拼接用户命令。
+
+开发配置通过 Docker socket 创建同级沙箱容器，因此 Runner 控制面属于高信任服务，不应暴露端口。生产环境应改用受限的远程 Builder 或 Kubernetes Job 控制器、专用节点、最小权限 ServiceAccount、镜像摘要白名单以及 seccomp/AppArmor 策略，不能直接复制开发态 Docker socket 方案。
 
 ## 多 Agent 执行模型
 
@@ -125,11 +138,12 @@ Team Leader Plan
 - 错误恢复：补丁按事务应用，任一操作冲突则全部失败；每次成功变更都生成快照。
 - 版本管理：`base_version` 实现乐观锁；回滚本身也生成新版本，不破坏历史。
 - 安全预览：iframe 不授予同源、表单、弹窗或顶层导航权限，注入的 CSP 禁止网络连接。
+- 隔离构建：真实执行默认关闭；显式启用时，仅由独立 Runner 在受限容器中执行白名单 argv。
 
-当前版本不会执行任意服务端用户代码。进入构建执行阶段前，需要先实现独立沙箱服务，包括非 root 运行、只读基础镜像、临时卷、资源配额、默认拒绝网络、超时回收、seccomp/AppArmor 和审计日志。
+当前 Runner 是本地开发基础，不代表生产沙箱已经通过安全审计。seccomp/AppArmor、镜像签名、独立节点、出站代理、完整审计和对抗性逃逸测试仍是上线前置条件。
 
 ## 阶段三剩余工作
 
 - 将当前开发态内存 VFS/运行上下文替换为 Supabase PostgreSQL repository；数据库迁移与 RLS 已就绪。
-- 增加独立 builder/sandbox worker；构建错误作为结构化事件回送 Agent。
+- 将 Runner 的结构化构建结果接入 Agent 自动修复循环，并增加 seccomp/AppArmor、镜像签名和独立构建节点。
 - 将静态发布扩展为 Kubernetes 部署 worker、真实域名和证书自动化。

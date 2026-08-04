@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://atoms.local/contracts/sandbox-run-response.schema.json",
+  "title": "SandboxRunResponse",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "exit_code", "stdout", "stderr", "duration_ms"],
+  "properties": {
+    "status": { "enum": ["succeeded", "failed", "timed_out"] },
+    "exit_code": { "type": ["integer", "null"] },
+    "stdout": { "type": "string" },
+    "stderr": { "type": "string" },
+    "duration_ms": { "type": "integer", "minimum": 0 }
+  }
+}

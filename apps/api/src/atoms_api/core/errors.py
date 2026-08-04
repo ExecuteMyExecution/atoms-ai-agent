@@ -42,3 +42,13 @@ class QuotaExceededError(AtomsError):
             code="token_quota_exceeded",
             status_code=429,
         )
+
+
+class RunnerUnavailableError(AtomsError):
+    def __init__(self, message: str = "The isolated runner is unavailable"):
+        super().__init__(message, code="runner_unavailable", status_code=503)
+
+
+class RunnerRejectedError(AtomsError):
+    def __init__(self, message: str):
+        super().__init__(message, code="runner_rejected", status_code=422)

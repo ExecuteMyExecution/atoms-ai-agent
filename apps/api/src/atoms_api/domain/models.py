@@ -169,3 +169,30 @@ class DeploymentResponse(BaseModel):
     url: str
     artifact_key: str
     created_at: datetime
+
+
+class CreateBuildRequest(BaseModel):
+    project_id: str
+    expected_version: int = Field(ge=1)
+    command: list[str] = Field(min_length=1, max_length=32)
+    timeout_seconds: int = Field(default=30, ge=1, le=120)
+
+    @model_validator(mode="after")
+    def validate_command_parts(self) -> "CreateBuildRequest":
+        if any(not part or len(part) > 500 or "\x00" in part for part in self.command):
+            raise ValueError("Command arguments must be non-empty and at most 500 characters")
+        return self
+
+
+class BuildResponse(BaseModel):
+    id: str
+    tenant_id: str
+    project_id: str
+    project_version: int
+    status: Literal["succeeded", "failed", "timed_out"]
+    command: list[str]
+    exit_code: int | None
+    stdout: str
+    stderr: str
+    duration_ms: int
+    created_at: datetime

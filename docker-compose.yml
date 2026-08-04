@@ -69,6 +69,8 @@ services:
       TOKEN_MONTHLY_LIMIT: ${TOKEN_MONTHLY_LIMIT:-1000000}
       TOKEN_DEFAULT_OUTPUT_BUDGET: ${TOKEN_DEFAULT_OUTPUT_BUDGET:-4096}
       DEPLOYMENT_BASE_URL: ${DEPLOYMENT_BASE_URL:-http://localhost:8000/api/v1/sites}
+      RUNNER_URL: ${RUNNER_URL:-}
+      RUNNER_SHARED_TOKEN: ${RUNNER_SHARED_TOKEN:-atoms-runner-development-only}
     ports:
       - "8000:8000"
     depends_on:
@@ -78,6 +80,31 @@ services:
         condition: service_healthy
       minio:
         condition: service_started
+
+  runner:
+    profiles: ["sandbox"]
+    build:
+      context: ./apps/runner
+    environment:
+      RUNNER_EXECUTOR_MODE: docker
+      RUNNER_SHARED_TOKEN: ${RUNNER_SHARED_TOKEN:-atoms-runner-development-only}
+      RUNNER_SANDBOX_IMAGE: ${RUNNER_SANDBOX_IMAGE:-node:22-alpine}
+      RUNNER_ALLOWED_PROGRAMS: ${RUNNER_ALLOWED_PROGRAMS:-node,npm,npx,pnpm}
+      RUNNER_MAX_WORKSPACE_BYTES: ${RUNNER_MAX_WORKSPACE_BYTES:-10000000}
+      RUNNER_MEMORY_BYTES: ${RUNNER_MEMORY_BYTES:-536870912}
+      RUNNER_NANO_CPUS: ${RUNNER_NANO_CPUS:-1000000000}
+      RUNNER_PIDS_LIMIT: ${RUNNER_PIDS_LIMIT:-128}
+    expose:
+      - "8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
   web:
     build:

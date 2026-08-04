@@ -13,6 +13,7 @@
 │   │   │   ├── services            # Agent, patch parser and VFS
 │   │   │   └── main.py             # composition root
 │   │   └── tests                    # unit and API tests
+│   ├── runner                       # isolated Docker execution control plane
 │   └── web                          # React Web IDE
 │       └── src
 │           ├── components           # IDE panes
@@ -70,10 +71,13 @@ Agents never write files directly. LangGraph executes a validated DAG and every 
 
 ## Security boundary
 
-Stage 1 preview executes only browser HTML/CSS/JavaScript in an iframe with `sandbox="allow-scripts"`. It receives no same-origin permission, form permission, top navigation or popup permission. Server-side package installation and arbitrary command execution are intentionally absent until a Docker/WebContainers runner with CPU, memory, network, filesystem and lifetime policies is introduced.
+Stage 1 preview executes only browser HTML/CSS/JavaScript in an iframe with `sandbox="allow-scripts"`. It receives no same-origin permission, form permission, top navigation or popup permission.
+
+Experimental server-side builds cross a separate authenticated Runner boundary and are disabled unless `RUNNER_URL` is configured. The API sends a versioned VFS snapshot plus argv; the Runner rejects traversal and non-allowlisted programs, then creates a non-root Docker container with no network, a read-only root, temporary workspace, dropped capabilities, `no-new-privileges`, resource limits and a hard timeout. The development Runner owns Docker control-plane access and must never be exposed publicly. Production replaces the socket adapter with dedicated builder nodes or restricted Kubernetes Jobs and adds seccomp/AppArmor, signed image digests and audit policy.
 
 ## Evolution path
 
 - Stage 2 now includes LangGraph orchestration, Redis Pub/Sub events, validated task DAGs and shared VFS/context adapters.
 - Stage 3 foundation now includes tenant-scoped auth/RLS, metering, MinIO artifacts and immutable static deployments. Durable Supabase repositories and isolated build workers remain the next adapters.
+- Stage 3.1 adds the authenticated Runner contract, build API, Docker sandbox policy and disabled-by-default local profile; production hardening and the Agent repair loop remain next.
 - Provider adapters keep the HTTP/SSE contract stable while OpenAI, Claude, Gemini and DeepSeek are added behind a gateway.

@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     s3_secret_key: str = "atoms-development-only"
     s3_bucket: str = "deployment-artifacts"
 
+    runner_url: str | None = None
+    runner_shared_token: str = "atoms-runner-development-only"
+    runner_request_timeout: float = 135.0
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
