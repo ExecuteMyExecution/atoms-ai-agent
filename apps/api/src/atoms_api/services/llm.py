@@ -78,6 +78,44 @@ class OpenAIResponsesProvider:
                     yield delta
 
 
+class DeepSeekChatProvider:
+    """Stream DeepSeek's OpenAI-compatible Chat Completions response."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model: str,
+        base_url: str = "https://api.deepseek.com",
+        client: Any | None = None,
+    ) -> None:
+        if client is None:
+            from openai import AsyncOpenAI
+
+            client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+        self._client = client
+        self._model = model
+
+    async def stream(self, *, prompt: str, context: dict[str, Any]) -> AsyncIterator[str]:
+        stream = await self._client.chat.completions.create(
+            model=self._model,
+            messages=[
+                {
+                    "role": "system",
+                    "content": str(context.get("instructions") or SYSTEM_PROMPT),
+                },
+                {"role": "user", "content": prompt},
+            ],
+            stream=True,
+        )
+        async for chunk in stream:
+            if not getattr(chunk, "choices", None):
+                continue
+            delta = getattr(chunk.choices[0].delta, "content", None)
+            if delta:
+                yield delta
+
+
 SYSTEM_PROMPT = """You are the single engineering agent inside Atoms.
 Explain the intended change briefly. If files should change, finish with exactly one fenced
 ```atoms-patch JSON block. Never claim that a change was already applied.

@@ -19,7 +19,7 @@
 | 范围 | 状态 | 当前能力与边界 |
 | --- | --- | --- |
 | 项目骨架与本地环境 | 已完成 | Monorepo、FastAPI、React/Vite、PostgreSQL、Redis、MinIO、Docker Compose 和测试入口已建立。 |
-| 单 Agent 与代码生成 | MVP 完成 | 支持 SSE、Demo Provider 与 OpenAI 适配器、结构化增量补丁；Claude、Gemini、DeepSeek 尚未接入统一网关。 |
+| 单 Agent 与代码生成 | MVP 完成 | 支持 SSE、Demo Provider、OpenAI Responses 与 DeepSeek Chat Completions 流式适配器，以及结构化增量补丁；Claude、Gemini 和统一网关尚未完成。 |
 | VFS 与版本管理 | MVP 完成 | 文件创建、读取、替换、删除、乐观锁、事务补丁、快照与回滚已实现；数据仍主要保存在进程内。 |
 | Web IDE | MVP 完成 | 对话区、文件树、Monaco、代码与页面按需侧栏、iframe 实时预览已实现；Verify 以后台任务触发隔离验证，可轮询、取消并在 xterm.js 中显示状态与修复轮次，但终端尚未连接交互式 PTY。 |
 | 多 Agent 协作 | 基础完成 | Team Leader、Product Manager、Architect、UI/UX Designer、Engineer、QA Engineer 六角色，LangGraph DAG、依赖校验、共享上下文及 Redis 事件已实现。 |
@@ -38,7 +38,7 @@
 
 1. **生产化 Runner/Builder。** 当前开发 Runner 已实现主要运行限制；下一步增加 seccomp/AppArmor、签名镜像摘要、独立构建节点、出站代理、完整审计与逃逸对抗测试。它仍是最高优先级。
 2. **持久化与身份闭环。** 将 VFS、快照、Agent run、部署和用量 repository 切换到 PostgreSQL/Supabase；补齐前端登录、租户选择、服务端 RLS 验证、备份与恢复测试。
-3. **统一 LLM 网关。** 增加 OpenAI、Claude、Gemini、DeepSeek 适配器，统一流式事件、超时、重试、限流、模型路由、密钥管理、精确 Token 对账和成本上限。
+3. **统一 LLM 网关。** 在现有 OpenAI 与 DeepSeek 适配器之上增加 Claude、Gemini，统一流式事件、超时、重试、限流、模型路由、密钥管理、精确 Token 对账和成本上限。
 4. **生产化自动修复。** 当前进程内后台任务已支持状态查询与取消，并保留每轮构建、补丁和快照；下一步增加持久化队列、重启恢复、重复补丁检测、策略化回滚、持久化历史与人工审批点。
 
 ### P1：形成可运营的平台

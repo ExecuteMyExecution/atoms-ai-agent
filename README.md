@@ -79,6 +79,15 @@ OPENAI_API_KEY=your-key
 OPENAI_MODEL=gpt-5.6
 ```
 
+要接入 DeepSeek 的 OpenAI 兼容 Chat Completions 接口，设置：
+
+```dotenv
+LLM_PROVIDER=deepseek
+DEEPSEEK_API_KEY=your-key
+DEEPSEEK_MODEL=deepseek-v4-pro
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+```
+
 模型字符串是配置项，可按账户实际可用模型调整。密钥只进入 API 容器，不会下发给浏览器。
 
 ## 不使用 Docker 的开发方式

@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -9,9 +10,12 @@ class Settings(BaseSettings):
     api_port: int = 8000
     cors_origins: str = "http://localhost:5173"
 
-    llm_provider: str = "demo"
+    llm_provider: Literal["demo", "openai", "deepseek"] = "demo"
     openai_api_key: str | None = None
     openai_model: str = "gpt-5.6"
+    deepseek_api_key: str | None = None
+    deepseek_model: str = "deepseek-v4-pro"
+    deepseek_base_url: str = "https://api.deepseek.com"
     redis_url: str = "redis://localhost:6379/0"
     event_bus_mode: str = "auto"
     event_publish_timeout: float = 0.25

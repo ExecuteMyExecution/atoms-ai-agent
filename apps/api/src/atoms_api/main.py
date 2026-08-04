@@ -30,7 +30,7 @@ from atoms_api.services.event_bus import (
     RedisEventPublisher,
     ResilientEventPublisher,
 )
-from atoms_api.services.llm import DemoProvider, OpenAIResponsesProvider
+from atoms_api.services.llm import DeepSeekChatProvider, DemoProvider, OpenAIResponsesProvider
 from atoms_api.services.repair import BuildRepairService
 from atoms_api.services.repair_jobs import BuildRepairJobManager
 from atoms_api.services.runner import DisabledRunnerClient, HttpRunnerClient, RunnerClient
@@ -54,15 +54,26 @@ def create_app(
             api_key=active_settings.openai_api_key,
             model=active_settings.openai_model,
         )
+        provider_model = active_settings.openai_model
+    elif active_settings.llm_provider == "deepseek":
+        if not active_settings.deepseek_api_key:
+            raise RuntimeError("DEEPSEEK_API_KEY is required when LLM_PROVIDER=deepseek")
+        base_provider = DeepSeekChatProvider(
+            api_key=active_settings.deepseek_api_key,
+            model=active_settings.deepseek_model,
+            base_url=active_settings.deepseek_base_url,
+        )
+        provider_model = active_settings.deepseek_model
     else:
         base_provider = DemoProvider()
+        provider_model = "demo"
 
     usage_meter = UsageMeter(monthly_limit=active_settings.token_monthly_limit)
     provider = MeteredLLMProvider(
         provider=base_provider,
         meter=usage_meter,
         provider_name=active_settings.llm_provider,
-        model=active_settings.openai_model if active_settings.llm_provider == "openai" else "demo",
+        model=provider_model,
         default_output_budget=active_settings.token_default_output_budget,
     )
 
@@ -115,7 +126,7 @@ def create_app(
     else:
         runner = DisabledRunnerClient()
 
-    app = FastAPI(title="Atoms Platform API", version="0.6.0")
+    app = FastAPI(title="Atoms Platform API", version="0.7.0")
     app.state.vfs = vfs
     app.state.authenticator = authenticator
     app.state.usage_meter = usage_meter

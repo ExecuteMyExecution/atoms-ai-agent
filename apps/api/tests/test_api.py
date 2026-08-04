@@ -1,7 +1,13 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from atoms_api.core.config import Settings
 from atoms_api.main import create_app
+
+
+def test_deepseek_provider_requires_api_key() -> None:
+    with pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
+        create_app(Settings(llm_provider="deepseek", event_bus_mode="memory"))
 
 
 def test_project_and_agent_http_contract() -> None:

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atoms-api"
-version = "0.6.0"
+version = "0.7.0"
 description = "Multi-tenant agent, metering, and deployment API for the Atoms platform"
 requires-python = ">=3.11"
 dependencies = [

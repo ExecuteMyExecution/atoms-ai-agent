@@ -1,9 +1,10 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from atoms_api.services.agent import AgentService
-from atoms_api.services.llm import DemoProvider
+from atoms_api.services.llm import DeepSeekChatProvider, DemoProvider
 from atoms_api.services.patch_parser import parse_patch_proposal
 from atoms_api.services.vfs import InMemoryVFS
 
@@ -36,3 +37,53 @@ async def test_agent_stream_emits_deltas_patch_and_done() -> None:
     )
     patch_line = next(line for line in patch_frame.splitlines() if line.startswith("data: "))
     assert json.loads(patch_line.removeprefix("data: "))["base_version"] == 1
+
+
+class FakeDeepSeekCompletions:
+    def __init__(self) -> None:
+        self.request = {}
+
+    async def create(self, **kwargs):
+        self.request = kwargs
+
+        async def chunks():
+            yield SimpleNamespace(
+                choices=[SimpleNamespace(delta=SimpleNamespace(content="hello "))]
+            )
+            yield SimpleNamespace(choices=[])
+            yield SimpleNamespace(
+                choices=[SimpleNamespace(delta=SimpleNamespace(content="world"))]
+            )
+
+        return chunks()
+
+
+@pytest.mark.asyncio
+async def test_deepseek_provider_streams_chat_completion_deltas() -> None:
+    completions = FakeDeepSeekCompletions()
+    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    provider = DeepSeekChatProvider(
+        api_key="test-key",
+        model="deepseek-v4-pro",
+        client=client,
+    )
+
+    output = "".join(
+        [
+            chunk
+            async for chunk in provider.stream(
+                prompt="Build a page",
+                context={"instructions": "Return an incremental patch."},
+            )
+        ]
+    )
+
+    assert output == "hello world"
+    assert completions.request == {
+        "model": "deepseek-v4-pro",
+        "messages": [
+            {"role": "system", "content": "Return an incremental patch."},
+            {"role": "user", "content": "Build a page"},
+        ],
+        "stream": True,
+    }

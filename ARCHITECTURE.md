@@ -81,4 +81,4 @@ Experimental server-side builds cross a separate authenticated Runner boundary a
 - Stage 2 now includes LangGraph orchestration, Redis Pub/Sub events, validated task DAGs and shared VFS/context adapters.
 - Stage 3 foundation now includes tenant-scoped auth/RLS, metering, MinIO artifacts and immutable static deployments. Durable Supabase repositories and isolated build workers remain the next adapters.
 - Stage 3.1 adds the authenticated Runner contract, build API, Docker sandbox policy, disabled-by-default local profile and a bounded, cancellable Agent repair loop. Durable queues, restart recovery and production sandbox hardening remain next.
-- Provider adapters keep the HTTP/SSE contract stable while OpenAI, Claude, Gemini and DeepSeek are added behind a gateway.
+- OpenAI Responses and DeepSeek Chat Completions adapters already share the same internal streaming contract; Claude, Gemini and centralized routing/retry policy remain future gateway work.
