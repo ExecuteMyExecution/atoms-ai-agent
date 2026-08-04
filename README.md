@@ -19,6 +19,7 @@
 │   │   ├── tests
 │   │   ├── Dockerfile
 │   │   └── pyproject.toml
+│   ├── runner                       # 独立隔离执行控制面
 │   └── web
 │       ├── src
 │       │   ├── components          # Monaco / FileTree / Agent / Preview / Terminal
@@ -55,6 +56,9 @@
 | `POST` | `/api/v1/deployments` | 发布指定项目版本的不可变静态产物 |
 | `GET` | `/api/v1/deployments` | 查询当前租户部署记录 |
 | `GET` | `/api/v1/sites/{slug}` | 访问带严格 CSP 的已发布静态站点 |
+| `POST` | `/api/v1/builds` | 在隔离 Runner 中验证指定项目版本 |
+| `POST` | `/api/v1/build-repairs` | 构建失败时生成增量补丁、创建快照并有限重试 |
+| `GET` | `/api/v1/build-repairs` | 查询当前租户自动修复记录 |
 
 启动 API 后可在 `http://localhost:8000/docs` 查看完整 OpenAPI 定义。
 
@@ -116,6 +120,8 @@ RUNNER_URL=http://runner:8080 docker compose --profile sandbox up --build
 
 API 只向 Runner 发送当前租户项目的固定版本快照和 argv 数组。Runner 拒绝路径穿越、重复/超限文件及非白名单程序；任务容器使用非 root 用户、无网络、只读根文件系统、临时工作区、全部 capability 删除、`no-new-privileges`、CPU/内存/PID 限制、超时回收和输出截断。它不会通过 shell 拼接用户命令。
 
+Web IDE 的 **Verify** 会执行 `node --check src/main.js`。如果验证失败，`POST /api/v1/build-repairs` 会把经过截断并标记为不可信数据的 stdout/stderr 交给 Engineer Agent；合法增量补丁通过 VFS 事务应用并生成快照，再对新版本重试。单次运行最多三次构建，重复失败、版本漂移、无合法补丁或补丁冲突都会停止循环。
+
 开发配置通过 Docker socket 创建同级沙箱容器，因此 Runner 控制面属于高信任服务，不应暴露端口。生产环境应改用受限的远程 Builder 或 Kubernetes Job 控制器、专用节点、最小权限 ServiceAccount、镜像摘要白名单以及 seccomp/AppArmor 策略，不能直接复制开发态 Docker socket 方案。
 
 ## 多 Agent 执行模型
@@ -145,5 +151,5 @@ Team Leader Plan
 ## 阶段三剩余工作
 
 - 将当前开发态内存 VFS/运行上下文替换为 Supabase PostgreSQL repository；数据库迁移与 RLS 已就绪。
-- 将 Runner 的结构化构建结果接入 Agent 自动修复循环，并增加 seccomp/AppArmor、镜像签名和独立构建节点。
+- 将同步自动修复运行升级为可取消的后台任务，并增加 seccomp/AppArmor、镜像签名和独立构建节点。
 - 将静态发布扩展为 Kubernetes 部署 worker、真实域名和证书自动化。

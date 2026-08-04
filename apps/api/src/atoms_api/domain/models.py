@@ -196,3 +196,29 @@ class BuildResponse(BaseModel):
     stderr: str
     duration_ms: int
     created_at: datetime
+
+
+class CreateBuildRepairRequest(CreateBuildRequest):
+    max_attempts: int = Field(default=2, ge=1, le=3)
+
+
+class BuildRepairAttemptResponse(BaseModel):
+    attempt: int
+    build: BuildResponse
+    agent_message: str | None = None
+    proposed_patch: PatchRequest | None = None
+    applied_version: int | None = None
+    error: str | None = None
+
+
+class BuildRepairRunResponse(BaseModel):
+    id: str
+    tenant_id: str
+    project_id: str
+    initial_version: int
+    current_version: int
+    status: Literal["succeeded", "exhausted", "blocked"]
+    max_attempts: int
+    attempts: list[BuildRepairAttemptResponse]
+    created_at: datetime
+    completed_at: datetime

@@ -1,4 +1,4 @@
-import type { AgentEvent, Deployment, Patch, Project, ProjectSummary, UsageSummary } from '../types'
+import type { AgentEvent, BuildRepairRun, Deployment, Patch, Project, ProjectSummary, UsageSummary } from '../types'
 
 const API_URL = import.meta.env.VITE_API_URL ?? '/api/v1'
 
@@ -31,6 +31,17 @@ export const api = {
     request<Deployment>('/deployments', {
       method: 'POST',
       body: JSON.stringify({ project_id: projectId, expected_version: expectedVersion }),
+    }),
+  verifyAndRepair: (projectId: string, expectedVersion: number) =>
+    request<BuildRepairRun>('/build-repairs', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        expected_version: expectedVersion,
+        command: ['node', '--check', 'src/main.js'],
+        timeout_seconds: 30,
+        max_attempts: 2,
+      }),
     }),
 }
 

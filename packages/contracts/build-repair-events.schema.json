@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://atoms.local/contracts/build-repair-events.schema.json",
+  "title": "Build repair lifecycle event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event", "data"],
+  "properties": {
+    "event": {
+      "enum": [
+        "build.repair.started",
+        "build.repair.attempt",
+        "build.repair.patch_applied",
+        "build.repair.done"
+      ]
+    },
+    "data": { "type": "object" }
+  }
+}

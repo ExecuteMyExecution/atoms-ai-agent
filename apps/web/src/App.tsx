@@ -1,4 +1,4 @@
-import { Box, CloudUpload, Code2, Coins, Columns2, Eye, GitBranch, LoaderCircle, PanelBottom, PanelRightOpen, Play, Save, Sparkles, X } from 'lucide-react'
+import { Box, CloudUpload, Code2, Coins, Columns2, Eye, GitBranch, LoaderCircle, PanelBottom, PanelRightOpen, Play, Save, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { AgentPanel, roleMeta, type AgentOverview } from './components/AgentPanel'
 import { CodeEditor } from './components/CodeEditor'
@@ -7,7 +7,7 @@ import { Preview } from './components/Preview'
 import { TerminalPanel } from './components/TerminalPanel'
 import { useProject } from './state/useProject'
 import { api } from './lib/api'
-import type { AgentRole, Deployment, UsageSummary } from './types'
+import type { AgentRole, BuildRepairRun, Deployment, UsageSummary } from './types'
 
 type WorkspacePanel = 'code' | 'preview' | null
 type LayoutMode = 'split' | 'overlay'
@@ -38,6 +38,8 @@ export default function App() {
   const [usage, setUsage] = useState<UsageSummary | null>(null)
   const [deployment, setDeployment] = useState<Deployment | null>(null)
   const [deploying, setDeploying] = useState(false)
+  const [repairing, setRepairing] = useState(false)
+  const [repairRun, setRepairRun] = useState<BuildRepairRun | null>(null)
   const [platformError, setPlatformError] = useState<string | null>(null)
 
   const refreshUsage = () => api.getUsage().then(setUsage).catch(() => undefined)
@@ -78,6 +80,24 @@ export default function App() {
       setPlatformError(error instanceof Error ? error.message : 'Deployment failed')
     } finally {
       setDeploying(false)
+    }
+  }
+  const verifyAndRepair = async () => {
+    setRepairing(true)
+    setPlatformError(null)
+    setActivePanel('code')
+    setTerminalOpen(true)
+    try {
+      const run = await api.verifyAndRepair(project.id, project.version)
+      setRepairRun(run)
+      await workspace.reload()
+      if (run.status !== 'succeeded') {
+        setPlatformError(`Verify & repair ${run.status} after ${run.attempts.length} attempt(s)`)
+      }
+    } catch (error) {
+      setPlatformError(error instanceof Error ? error.message : 'Verify & repair failed')
+    } finally {
+      setRepairing(false)
     }
   }
   const toggleTerminal = () => {
@@ -127,6 +147,7 @@ export default function App() {
             {layoutMode === 'split' ? 'Split' : 'Overlay'}
           </button>
           <button onClick={() => void workspace.save()} disabled={!workspace.dirty} className="top-action disabled:opacity-30"><Save size={13} /> Save</button>
+          <button onClick={() => void verifyAndRepair()} disabled={repairing || workspace.hostedDemo || workspace.dirty} className="top-action disabled:opacity-30" title={workspace.dirty ? 'Save changes before verification' : 'Run an isolated syntax check and let the Agent repair failures'}>{repairing ? <LoaderCircle size={13} className="animate-spin" /> : <ShieldCheck size={13} />} Verify</button>
           <button onClick={() => void deploy()} disabled={deploying || workspace.hostedDemo} className="top-action disabled:opacity-50" title={workspace.hostedDemo ? 'Connect the API backend to enable deployments' : deployment?.url ?? 'Publish immutable static deployment'}>{deploying ? <LoaderCircle size={13} className="animate-spin" /> : <CloudUpload size={13} />} Deploy</button>
           <button onClick={() => setActivePanel('preview')} className="ml-1 flex items-center gap-1.5 rounded-lg bg-acid px-3 py-1.5 text-xs font-bold text-[#132008]"><Play size={12} fill="currentColor" /> Run</button>
         </div>
@@ -160,7 +181,7 @@ export default function App() {
                       <div className="flex h-9 shrink-0 items-center border-b border-line bg-[#0b0e13] px-3 text-[11px] text-slate-400"><Code2 size={12} className="mr-2 text-violet" /><span className="truncate">{workspace.selectedPath}</span>{workspace.dirty && <span className="ml-2 size-1.5 rounded-full bg-acid" />}</div>
                       <div className="min-h-0 flex-1"><CodeEditor path={workspace.selectedPath} value={workspace.draft} onChange={workspace.setDraft} /></div>
                     </div>
-                    {terminalOpen && <div className="min-h-0 border-t border-line bg-[#090b10]"><TerminalPanel version={project.version} fileCount={project.files.length} /></div>}
+                    {terminalOpen && <div className="min-h-0 border-t border-line bg-[#090b10]"><TerminalPanel version={project.version} fileCount={project.files.length} repairRun={repairRun} /></div>}
                   </div>
                 </div>
               )}

@@ -89,3 +89,39 @@ export type Deployment = {
   artifact_key: string
   created_at: string
 }
+
+export type BuildResult = {
+  id: string
+  tenant_id: string
+  project_id: string
+  project_version: number
+  status: 'succeeded' | 'failed' | 'timed_out'
+  command: string[]
+  exit_code: number | null
+  stdout: string
+  stderr: string
+  duration_ms: number
+  created_at: string
+}
+
+export type BuildRepairAttempt = {
+  attempt: number
+  build: BuildResult
+  agent_message?: string | null
+  proposed_patch?: Patch | null
+  applied_version?: number | null
+  error?: string | null
+}
+
+export type BuildRepairRun = {
+  id: string
+  tenant_id: string
+  project_id: string
+  initial_version: number
+  current_version: number
+  status: 'succeeded' | 'exhausted' | 'blocked'
+  max_attempts: number
+  attempts: BuildRepairAttempt[]
+  created_at: string
+  completed_at: string
+}

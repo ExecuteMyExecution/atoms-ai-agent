@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from atoms_api.api.routes import agent, builds, deployments, health, projects, usage
+from atoms_api.api.routes import agent, builds, deployments, health, projects, repairs, usage
 from atoms_api.core.config import Settings, get_settings
 from atoms_api.core.errors import AtomsError
 from atoms_api.services.agent import AgentService
@@ -22,6 +22,7 @@ from atoms_api.services.event_bus import (
     ResilientEventPublisher,
 )
 from atoms_api.services.llm import DemoProvider, OpenAIResponsesProvider
+from atoms_api.services.repair import BuildRepairService
 from atoms_api.services.runner import DisabledRunnerClient, HttpRunnerClient, RunnerClient
 from atoms_api.services.shared_context import SharedContextStore
 from atoms_api.services.team import TeamOrchestrator
@@ -115,13 +116,14 @@ def create_app(
 
     app = FastAPI(
         title="Atoms Platform API",
-        version="0.4.0",
+        version="0.5.0",
         lifespan=lifespan,
     )
     app.state.vfs = vfs
     app.state.authenticator = authenticator
     app.state.usage_meter = usage_meter
-    app.state.agent = AgentService(vfs=vfs, provider=provider)
+    agent_service = AgentService(vfs=vfs, provider=provider)
+    app.state.agent = agent_service
     app.state.context_store = context_store
     app.state.event_publisher = publisher
     app.state.team = TeamOrchestrator(
@@ -136,6 +138,12 @@ def create_app(
         base_url=active_settings.deployment_base_url,
     )
     app.state.builds = BuildService(vfs=vfs, runner=runner)
+    app.state.build_repairs = BuildRepairService(
+        vfs=vfs,
+        builds=app.state.builds,
+        agent=agent_service,
+        publisher=publisher,
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=active_settings.cors_origin_list,
@@ -157,6 +165,7 @@ def create_app(
     app.include_router(usage.router, prefix="/api/v1")
     app.include_router(deployments.router, prefix="/api/v1")
     app.include_router(builds.router, prefix="/api/v1")
+    app.include_router(repairs.router, prefix="/api/v1")
     return app
 
 
