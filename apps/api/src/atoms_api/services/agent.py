@@ -2,7 +2,7 @@ import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-from atoms_api.domain.models import PatchRequest
+from atoms_api.domain.models import ConversationTurn, PatchRequest
 from atoms_api.services.llm import ENGINEER_PROMPT, SYSTEM_PROMPT, LLMProvider
 from atoms_api.services.patch_parser import parse_patch_proposal
 from atoms_api.services.vfs import DEFAULT_TENANT_ID, InMemoryVFS
@@ -67,6 +67,7 @@ class AgentService:
         project_id: str,
         message: str,
         *,
+        history: list[ConversationTurn] | None = None,
         tenant_id: str = DEFAULT_TENANT_ID,
     ) -> AsyncIterator[str]:
         project = await self._vfs.get_project(project_id, tenant_id=tenant_id)
@@ -75,6 +76,10 @@ class AgentService:
             "tenant_id": tenant_id,
             "version": project.version,
             "files": {file.path: file.content for file in project.files},
+            "conversation_history": [
+                turn.model_dump(mode="json") for turn in (history or [])
+            ],
+            "latest_user_message": message,
         }
         file_context = "\n\n".join(
             f"--- {path}\n{content}" for path, content in context["files"].items()

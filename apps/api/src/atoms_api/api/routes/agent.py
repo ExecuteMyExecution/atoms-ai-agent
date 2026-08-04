@@ -14,7 +14,10 @@ async def chat(
 ) -> StreamingResponse:
     return StreamingResponse(
         request.app.state.agent.stream_chat(
-            payload.project_id, payload.message, tenant_id=principal.tenant_id
+            payload.project_id,
+            payload.message,
+            history=payload.history,
+            tenant_id=principal.tenant_id,
         ),
         media_type="text/event-stream",
         headers={
@@ -36,7 +39,10 @@ async def team(
 ) -> StreamingResponse:
     return StreamingResponse(
         request.app.state.team.stream_run(
-            payload.project_id, payload.message, tenant_id=principal.tenant_id
+            payload.project_id,
+            payload.message,
+            history=payload.history,
+            tenant_id=principal.tenant_id,
         ),
         media_type="text/event-stream",
         headers={

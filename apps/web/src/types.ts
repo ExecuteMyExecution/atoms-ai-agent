@@ -49,6 +49,26 @@ export type AgentTask = {
   result?: string | null
 }
 
+export type ConversationMessage = {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export type ConversationRecordMessage = ConversationMessage & {
+  id: string
+  agent_role?: AgentRole | null
+  created_at: string
+}
+
+export type ConversationRecord = {
+  id: string
+  tenant_id: string
+  title: string
+  messages: ConversationRecordMessage[]
+  created_at: string
+  updated_at: string
+}
+
 export type AgentEvent = {
   event:
     | 'stream.started'
@@ -63,6 +83,7 @@ export type AgentEvent = {
     | 'agent.message.delta'
     | 'agent.message'
     | 'agent.communication'
+    | 'team.answer'
     | 'team.done'
     | 'team.error'
   data: Record<string, unknown>

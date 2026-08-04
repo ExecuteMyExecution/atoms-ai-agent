@@ -1,18 +1,21 @@
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TypedDict
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, Field, field_validator
 
 from atoms_api.domain.models import (
     AgentRole,
     AgentTaskResponse,
+    ConversationTurn,
     PatchRequest,
     TaskStatus,
 )
-from atoms_api.services.dag import DAGTask, default_team_dag
+from atoms_api.services.dag import DAGTask, TaskDAG, routed_team_dag
 from atoms_api.services.event_bus import EventPublisher
 from atoms_api.services.llm import ENGINEER_PROMPT, LLMProvider
 from atoms_api.services.patch_parser import parse_patch_proposal
@@ -35,9 +38,35 @@ class TeamState(TypedDict, total=False):
     qa_validation: str
     leader_review: str
     patch: dict[str, Any] | None
+    selected_agents: list[str]
+    conversation_history: list[dict[str, str]]
 
 
 Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
+
+
+ROUTABLE_ROLES = {
+    AgentRole.PRODUCT_MANAGER,
+    AgentRole.ARCHITECT,
+    AgentRole.UI_DESIGNER,
+    AgentRole.ENGINEER,
+    AgentRole.QA_ENGINEER,
+}
+
+
+class TeamRoute(BaseModel):
+    summary: str = Field(min_length=1, max_length=2_000)
+    reason: str = Field(default="", max_length=1_000)
+    agents: list[AgentRole] = Field(default_factory=list, max_length=5)
+
+    @field_validator("agents")
+    @classmethod
+    def valid_unique_agents(cls, agents: list[AgentRole]) -> list[AgentRole]:
+        result: list[AgentRole] = []
+        for role in agents:
+            if role in ROUTABLE_ROLES and role not in result:
+                result.append(role)
+        return result
 
 
 ROLE_METADATA = [
@@ -103,30 +132,33 @@ class TeamOrchestrator:
         project_id: str,
         user_request: str,
         *,
+        history: list[ConversationTurn] | None = None,
         tenant_id: str = DEFAULT_TENANT_ID,
     ) -> AsyncIterator[str]:
         run_id = uuid4().hex
         project = await self._vfs.get_project(project_id, tenant_id=tenant_id)
-        dag = default_team_dag()
-        tasks = [self._task_response(task) for task in dag.topological_order()]
+        leader_task = self._task_response(
+            DAGTask("leader_plan", "Route the request", AgentRole.TEAM_LEADER)
+        )
         await self._contexts.create_run(
             run_id=run_id,
             tenant_id=tenant_id,
             project_id=project_id,
             user_request=user_request,
-            tasks=tasks,
+            tasks=[leader_task],
         )
 
         queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
 
         async def emit(event: str, data: dict[str, Any]) -> None:
-            await self._publisher.publish(
-                project_id=project_id,
-                run_id=run_id,
-                tenant_id=tenant_id,
-                event=event,
-                data=data,
-            )
+            if event != "agent.message.delta":
+                await self._publisher.publish(
+                    project_id=project_id,
+                    run_id=run_id,
+                    tenant_id=tenant_id,
+                    event=event,
+                    data=data,
+                )
             await queue.put((event, data))
 
         runner = asyncio.create_task(
@@ -137,7 +169,10 @@ class TeamOrchestrator:
                 user_request=user_request,
                 version=project.version,
                 files={file.path: file.content for file in project.files},
-                tasks=tasks,
+                conversation_history=[
+                    turn.model_dump(mode="json") for turn in (history or [])
+                ],
+                leader_task=leader_task,
                 emit=emit,
                 queue=queue,
             )
@@ -159,33 +194,64 @@ class TeamOrchestrator:
         user_request: str,
         version: int,
         files: dict[str, str],
-        tasks: list[AgentTaskResponse],
+        conversation_history: list[dict[str, str]],
+        leader_task: AgentTaskResponse,
         emit: Emit,
         queue: asyncio.Queue[tuple[str, dict[str, Any]] | None],
     ) -> None:
         try:
             await emit(
                 "team.started",
-                {"run_id": run_id, "project_id": project_id, "version": version},
+                {
+                    "run_id": run_id,
+                    "project_id": project_id,
+                    "version": version,
+                    "phase": "routing",
+                },
             )
-            for task in tasks:
+            await emit("task.created", leader_task.model_dump(mode="json"))
+            initial_state = TeamState(
+                run_id=run_id,
+                tenant_id=tenant_id,
+                project_id=project_id,
+                user_request=user_request,
+                version=version,
+                files=files,
+                conversation_history=conversation_history,
+                patch=None,
+                selected_agents=[],
+            )
+            route = await self._route_team(run_id, initial_state, emit)
+            dag = routed_team_dag(route.agents)
+            specialist_tasks = [
+                self._task_response(task)
+                for task in dag.topological_order()
+                if task.id != "leader_plan"
+            ]
+            await self._contexts.add_tasks(run_id, specialist_tasks)
+            for task in specialist_tasks:
                 await emit("task.created", task.model_dump(mode="json"))
 
-            graph = self._build_graph(run_id, emit)
-            final_state = await graph.ainvoke(
-                TeamState(
-                    run_id=run_id,
-                    tenant_id=tenant_id,
-                    project_id=project_id,
-                    user_request=user_request,
-                    version=version,
-                    files=files,
-                    patch=None,
-                )
+            routed_state = TeamState(
+                **{
+                    **initial_state,
+                    "leader_plan": route.summary,
+                    "selected_agents": [role.value for role in route.agents],
+                }
             )
+            if specialist_tasks:
+                graph = self._build_graph(run_id, emit, dag)
+                final_state = await graph.ainvoke(routed_state)
+            else:
+                final_state = routed_state
             patch = final_state.get("patch")
             if patch:
                 await emit("patch.proposed", patch)
+            answer, answer_role = self._final_answer(final_state, route)
+            await emit(
+                "team.answer",
+                {"content": answer, "role": answer_role, "run_id": run_id},
+            )
             summary = await self._contexts.finish_run(run_id, "completed")
             await emit(
                 "team.done",
@@ -204,12 +270,7 @@ class TeamOrchestrator:
         finally:
             await queue.put(None)
 
-    def _build_graph(self, run_id: str, emit: Emit):
-        async def leader_plan(state: TeamState) -> dict[str, Any]:
-            return await self._run_agent(
-                run_id, "leader_plan", AgentRole.TEAM_LEADER, "leader_plan", state, emit
-            )
-
+    def _build_graph(self, run_id: str, emit: Emit, dag: TaskDAG):
         async def product_spec(state: TeamState) -> dict[str, Any]:
             return await self._run_agent(
                 run_id,
@@ -245,33 +306,247 @@ class TeamOrchestrator:
                 emit,
             )
 
-        async def leader_review(state: TeamState) -> dict[str, Any]:
-            return await self._run_agent(
-                run_id,
-                "leader_review",
-                AgentRole.TEAM_LEADER,
-                "leader_review",
-                state,
-                emit,
-            )
-
         builder = StateGraph(TeamState)
-        builder.add_node("leader_plan", leader_plan)
-        builder.add_node("product_spec", product_spec)
-        builder.add_node("architecture", architecture)
-        builder.add_node("ui_design", ui_design)
-        builder.add_node("implementation", implementation)
-        builder.add_node("qa_validation", qa_validation)
-        builder.add_node("leader_review", leader_review)
-        builder.add_edge(START, "leader_plan")
-        builder.add_edge("leader_plan", "product_spec")
-        builder.add_edge("product_spec", "architecture")
-        builder.add_edge("product_spec", "ui_design")
-        builder.add_edge(["architecture", "ui_design"], "implementation")
-        builder.add_edge("implementation", "qa_validation")
-        builder.add_edge("qa_validation", "leader_review")
-        builder.add_edge("leader_review", END)
+        nodes = {
+            "product_spec": product_spec,
+            "architecture": architecture,
+            "ui_design": ui_design,
+            "implementation": implementation,
+            "qa_validation": qa_validation,
+        }
+        specialist_tasks = [
+            task for task in dag.topological_order() if task.id != "leader_plan"
+        ]
+        specialist_ids = {task.id for task in specialist_tasks}
+        dependents = {task_id: 0 for task_id in specialist_ids}
+        for task in specialist_tasks:
+            builder.add_node(task.id, nodes[task.id])
+            dependencies = [item for item in task.dependencies if item in specialist_ids]
+            if not dependencies:
+                builder.add_edge(START, task.id)
+            elif len(dependencies) == 1:
+                builder.add_edge(dependencies[0], task.id)
+            else:
+                builder.add_edge(dependencies, task.id)
+            for dependency in dependencies:
+                dependents[dependency] += 1
+        for task_id, dependent_count in dependents.items():
+            if dependent_count == 0:
+                builder.add_edge(task_id, END)
         return builder.compile()
+
+    async def _route_team(
+        self,
+        run_id: str,
+        state: TeamState,
+        emit: Emit,
+    ) -> TeamRoute:
+        task = await self._contexts.update_task(
+            run_id,
+            "leader_plan",
+            TaskStatus.RUNNING,
+        )
+        await emit("task.status", task.model_dump(mode="json"))
+        await emit(
+            "agent.started",
+            {"role": AgentRole.TEAM_LEADER, "task_id": "leader_plan"},
+        )
+        prompt = (
+            f"User request:\n{state['user_request']}\n\n"
+            f"Project version: {state['version']}\n"
+            f"Available files: {', '.join(sorted(state['files']))}"
+        )
+        instructions = (
+            "You are the Team Leader routing work. Select only specialists that materially improve "
+            "this request. Avoid ceremonial handoffs. Use product_manager only for ambiguous product "
+            "scope, architect for cross-component/data/security decisions, ui_designer for visible UX, "
+            "engineer when files must change, and qa_engineer only for risky changes or explicit testing. "
+            "For a direct question that needs no specialist, select no agents and answer it in summary. "
+            "Requests to implement, continue building, finish a phase, fix, or change project files must "
+            "include engineer. A project version number alone is never proof that a requested phase was "
+            "implemented; inspect the current files and never claim delivery without an applicable patch. "
+            "Return exactly one fenced atoms-route JSON object with this shape:\n"
+            "```atoms-route\n"
+            '{"summary":"concise user-facing plan or direct answer","reason":"why these roles",'
+            '"agents":["engineer"]}\n'
+            "```"
+        )
+        response = ""
+        async for delta in self._provider.stream(
+            prompt=prompt,
+            context={
+                "role": AgentRole.TEAM_LEADER,
+                "tenant_id": state["tenant_id"],
+                "project_id": state["project_id"],
+                "stage": "team_route",
+                "version": state["version"],
+                "files": state["files"],
+                "conversation_history": state.get("conversation_history", []),
+                "latest_user_message": state["user_request"],
+                "instructions": instructions,
+            },
+        ):
+            response += delta
+            await emit(
+                "agent.message.delta",
+                {
+                    "role": AgentRole.TEAM_LEADER,
+                    "task_id": "leader_plan",
+                    "delta": delta,
+                },
+            )
+        route = self._ensure_delivery_route(
+            self._parse_team_route(response, state["user_request"]),
+            state["user_request"],
+        )
+        visible = route.summary
+        if route.reason:
+            visible += f"\n\nRouting: {route.reason}"
+        message = await self._contexts.append_message(
+            run_id=run_id,
+            role=AgentRole.TEAM_LEADER,
+            task_id="leader_plan",
+            content=visible,
+        )
+        await emit("agent.message", message.model_dump(mode="json"))
+        completed = await self._contexts.update_task(
+            run_id,
+            "leader_plan",
+            TaskStatus.COMPLETED,
+            result=route.summary[:500],
+        )
+        await emit("task.status", completed.model_dump(mode="json"))
+        for role in route.agents:
+            await emit(
+                "agent.communication",
+                {
+                    "from_role": AgentRole.TEAM_LEADER,
+                    "to_role": role,
+                    "task_id": "leader_plan",
+                    "summary": route.reason or route.summary[:240],
+                },
+            )
+        return route
+
+    @classmethod
+    def _parse_team_route(cls, response: str, user_request: str) -> TeamRoute:
+        fenced = re.search(r"```atoms-route\s*(\{.*?\})\s*```", response, re.DOTALL)
+        candidate = fenced.group(1) if fenced else ""
+        if not candidate:
+            start = response.find("{")
+            end = response.rfind("}")
+            if start >= 0 and end > start:
+                candidate = response[start : end + 1]
+        if candidate:
+            try:
+                return TeamRoute.model_validate(json.loads(candidate))
+            except (ValueError, TypeError, json.JSONDecodeError):
+                pass
+        return cls._fallback_route(user_request)
+
+    @staticmethod
+    def _fallback_route(user_request: str) -> TeamRoute:
+        text = user_request.lower()
+        roles: list[AgentRole] = []
+        if any(term in text for term in ("需求", "产品", "scope", "requirement", "acceptance")):
+            roles.append(AgentRole.PRODUCT_MANAGER)
+        if any(
+            term in text
+            for term in ("架构", "接口", "数据库", "安全", "性能", "architecture", "api", "database", "security")
+        ):
+            roles.append(AgentRole.ARCHITECT)
+        if any(
+            term in text
+            for term in ("ui", "ux", "页面", "布局", "样式", "字体", "按钮", "design", "layout", "style")
+        ):
+            roles.append(AgentRole.UI_DESIGNER)
+        if any(
+            term in text
+            for term in ("实现", "修改", "修复", "代码", "bug", "fix", "build", "change", "implement")
+        ):
+            roles.append(AgentRole.ENGINEER)
+        if any(term in text for term in ("测试", "验证", "回归", "test", "verify", "regression")):
+            roles.append(AgentRole.QA_ENGINEER)
+        if not roles:
+            roles.append(AgentRole.ENGINEER)
+        return TeamRoute(
+            summary="I selected the smallest specialist set needed for this request.",
+            reason="The model route was invalid, so a conservative local fallback was used.",
+            agents=roles,
+        )
+
+    @classmethod
+    def _ensure_delivery_route(cls, route: TeamRoute, user_request: str) -> TeamRoute:
+        if not cls._requires_engineer(user_request) or AgentRole.ENGINEER in route.agents:
+            return route
+        return route.model_copy(
+            update={
+                "agents": [*route.agents, AgentRole.ENGINEER],
+                "reason": (
+                    f"{route.reason} Engineer was added for implementation or delivery verification."
+                ).strip(),
+            }
+        )
+
+    @staticmethod
+    def _is_delivery_status_query(user_request: str) -> bool:
+        text = user_request.strip().lower()
+        return any(
+            term in text
+            for term in ("做了吗", "完成了吗", "是否完成", "交付了吗", "did you", "is it done")
+        )
+
+    @classmethod
+    def _requires_engineer(cls, user_request: str) -> bool:
+        return cls._is_delivery_status_query(user_request) or cls._requires_patch(user_request)
+
+    @classmethod
+    def _requires_patch(cls, user_request: str) -> bool:
+        text = user_request.strip().lower()
+        if cls._is_delivery_status_query(user_request):
+            return False
+        return any(
+            term in text
+            for term in (
+                "实现",
+                "做",
+                "开始",
+                "执行",
+                "写代码",
+                "修改",
+                "修复",
+                "开发",
+                "落地",
+                "完成",
+                "继续",
+                "剩下",
+                "直接改",
+                "p0",
+                "p1",
+                "p2",
+                "implement",
+                "build",
+                "fix",
+                "change",
+                "finish",
+                "continue",
+            )
+        )
+
+    @staticmethod
+    def _final_answer(state: TeamState, route: TeamRoute) -> tuple[str, AgentRole]:
+        candidates = (
+            ("implementation", AgentRole.ENGINEER),
+            ("ui_design", AgentRole.UI_DESIGNER),
+            ("architecture", AgentRole.ARCHITECT),
+            ("product_spec", AgentRole.PRODUCT_MANAGER),
+            ("qa_validation", AgentRole.QA_ENGINEER),
+        )
+        for key, role in candidates:
+            content = str(state.get(key) or "").split("```atoms-patch")[0].strip()
+            if content:
+                return content, role
+        return route.summary, AgentRole.TEAM_LEADER
 
     async def _run_agent(
         self,
@@ -297,6 +572,8 @@ class TeamOrchestrator:
                 "stage": task_id,
                 "version": state["version"],
                 "files": state["files"],
+                "conversation_history": state.get("conversation_history", []),
+                "latest_user_message": state["user_request"],
                 "instructions": instructions,
             },
         ):
@@ -306,7 +583,54 @@ class TeamOrchestrator:
                 {"role": role, "task_id": task_id, "delta": delta},
             )
 
+        patch: PatchRequest | None = None
+        if role == AgentRole.ENGINEER:
+            patch = parse_patch_proposal(response)
+            if patch is None and self._requires_patch(state["user_request"]):
+                retry_prompt = (
+                    f"{prompt}\n\n"
+                    "Your previous response did not contain a valid atoms-patch block, so no files "
+                    "could be changed. Re-check the current files. If the requested outcome is not "
+                    "already present, return one valid minimal incremental atoms-patch now. If it is "
+                    "already present, cite exact file evidence and do not claim a new delivery."
+                )
+                retry_response = ""
+                async for delta in self._provider.stream(
+                    prompt=retry_prompt,
+                    context={
+                        "role": role,
+                        "tenant_id": state["tenant_id"],
+                        "project_id": state["project_id"],
+                        "stage": "implementation_patch_retry",
+                        "version": state["version"],
+                        "files": state["files"],
+                        "conversation_history": state.get("conversation_history", []),
+                        "latest_user_message": state["user_request"],
+                        "instructions": instructions,
+                    },
+                ):
+                    retry_response += delta
+                    await emit(
+                        "agent.message.delta",
+                        {"role": role, "task_id": task_id, "delta": delta},
+                    )
+                response = f"{response}\n\n{retry_response}".strip()
+                patch = parse_patch_proposal(response)
+
         visible_response = response.split("```atoms-patch")[0].strip()
+        if role == AgentRole.ENGINEER and self._requires_patch(state["user_request"]):
+            chinese = bool(re.search(r"[\u3400-\u9fff]", state["user_request"]))
+            delivery_note = (
+                "已生成增量代码补丁，平台将自动应用；是否交付成功以随后显示的版本快照结果为准。"
+                if patch and chinese
+                else "An incremental code patch was generated. Delivery is confirmed only after the platform reports a new snapshot."
+                if patch
+                else "本轮未生成可应用的代码补丁，因此没有修改任何项目文件。"
+                if chinese
+                else "No applicable code patch was generated, so no project files were changed."
+            )
+            visible_response = f"{visible_response}\n\n{delivery_note}".strip()
+
         message = await self._contexts.append_message(
             run_id=run_id,
             role=role,
@@ -315,10 +639,8 @@ class TeamOrchestrator:
         )
         await emit("agent.message", message.model_dump(mode="json"))
 
-        result: dict[str, Any] = {output_key: response}
-        patch: PatchRequest | None = None
+        result: dict[str, Any] = {output_key: visible_response or response}
         if role == AgentRole.ENGINEER:
-            patch = parse_patch_proposal(response)
             result["patch"] = patch.model_dump(mode="json") if patch else None
 
         completed = await self._contexts.update_task(
@@ -328,7 +650,10 @@ class TeamOrchestrator:
             result=(visible_response or "Completed")[:500],
         )
         await emit("task.status", completed.model_dump(mode="json"))
-        for next_role in self._next_roles(task_id):
+        selected_roles = {
+            AgentRole(item) for item in state.get("selected_agents", [])
+        }
+        for next_role in self._next_roles(task_id, selected_roles):
             await emit(
                 "agent.communication",
                 {
@@ -350,8 +675,11 @@ class TeamOrchestrator:
         )
 
     @staticmethod
-    def _next_roles(task_id: str) -> tuple[AgentRole, ...]:
-        return {
+    def _next_roles(
+        task_id: str,
+        selected_roles: set[AgentRole],
+    ) -> tuple[AgentRole, ...]:
+        candidates = {
             "leader_plan": (AgentRole.PRODUCT_MANAGER,),
             "product_spec": (AgentRole.ARCHITECT, AgentRole.UI_DESIGNER),
             "architecture": (AgentRole.ENGINEER,),
@@ -359,6 +687,7 @@ class TeamOrchestrator:
             "implementation": (AgentRole.QA_ENGINEER,),
             "qa_validation": (AgentRole.TEAM_LEADER,),
         }.get(task_id, ())
+        return tuple(role for role in candidates if role in selected_roles)
 
     @staticmethod
     def _role_prompt(role: AgentRole, task_id: str, state: TeamState) -> tuple[str, str]:

@@ -62,6 +62,18 @@ class SharedContextStore:
                 task.result = result
             return task.model_copy(deep=True)
 
+    async def add_tasks(
+        self,
+        run_id: str,
+        tasks: list[AgentTaskResponse],
+    ) -> None:
+        async with self._lock:
+            run = self._get(run_id)
+            for task in tasks:
+                if task.id in run.tasks:
+                    continue
+                run.tasks[task.id] = task.model_copy(deep=True)
+
     async def append_message(
         self, *, run_id: str, role: AgentRole, task_id: str, content: str
     ) -> AgentMessageResponse:

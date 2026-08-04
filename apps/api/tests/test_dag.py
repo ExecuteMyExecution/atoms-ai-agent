@@ -1,7 +1,13 @@
 import pytest
 
 from atoms_api.domain.models import AgentRole
-from atoms_api.services.dag import DAGTask, DAGValidationError, TaskDAG, default_team_dag
+from atoms_api.services.dag import (
+    DAGTask,
+    DAGValidationError,
+    TaskDAG,
+    default_team_dag,
+    routed_team_dag,
+)
 
 
 def test_default_team_dag_has_deterministic_dependency_order() -> None:
@@ -35,3 +41,16 @@ def test_dag_rejects_cycles() -> None:
 def test_dag_rejects_missing_dependencies() -> None:
     with pytest.raises(DAGValidationError, match="missing"):
         TaskDAG([DAGTask("a", "A", AgentRole.ENGINEER, ("unknown",))])
+
+
+def test_routed_team_dag_uses_only_selected_specialists() -> None:
+    dag = routed_team_dag(
+        [AgentRole.UI_DESIGNER, AgentRole.ENGINEER, AgentRole.QA_ENGINEER]
+    )
+    assert [task.id for task in dag.topological_order()] == [
+        "leader_plan",
+        "ui_design",
+        "implementation",
+        "qa_validation",
+    ]
+    assert dag.tasks["implementation"].dependencies == ("ui_design",)

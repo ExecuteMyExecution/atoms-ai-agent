@@ -1,14 +1,17 @@
 import { Box, CloudUpload, Code2, Coins, Columns2, Eye, GitBranch, LoaderCircle, PanelBottom, PanelRightOpen, Play, Save, ShieldCheck, Sparkles, Square, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { AgentPanel, roleMeta, type AgentOverview } from './components/AgentPanel'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { roleMeta, type AgentOverview } from './agentMeta'
+import { AgentPanel } from './components/AgentPanel'
+import { ChatHome } from './components/ChatHome'
 import { CodeEditor } from './components/CodeEditor'
+import { ConversationSidebar } from './components/ConversationSidebar'
 import { FileTree } from './components/FileTree'
 import { Preview } from './components/Preview'
 import { TerminalPanel } from './components/TerminalPanel'
 import { useProject } from './state/useProject'
 import { api } from './lib/api'
 import { isRepairJobTerminal } from './lib/repair'
-import type { AgentRole, BuildRepairJob, BuildRepairRun, Deployment, UsageSummary } from './types'
+import type { AgentRole, BuildRepairJob, BuildRepairRun, ConversationRecord, ConversationRecordMessage, Deployment, UsageSummary } from './types'
 
 type WorkspacePanel = 'code' | 'preview' | null
 type LayoutMode = 'split' | 'overlay'
@@ -43,11 +46,25 @@ export default function App() {
   const [repairJob, setRepairJob] = useState<BuildRepairJob | null>(null)
   const [repairRun, setRepairRun] = useState<BuildRepairRun | null>(null)
   const [platformError, setPlatformError] = useState<string | null>(null)
+  const [conversations, setConversations] = useState<ConversationRecord[]>([])
+  const [historyLoading, setHistoryLoading] = useState(true)
+  const [startingConversation, setStartingConversation] = useState(false)
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null)
+  const [initialConversationPrompt, setInitialConversationPrompt] = useState<string | null>(null)
+  const conversationSaveTimer = useRef<number | null>(null)
 
   const refreshUsage = () => api.getUsage().then(setUsage).catch(() => undefined)
 
   useEffect(() => {
     void refreshUsage()
+    api.listConversations()
+      .then(setConversations)
+      .catch(() => setPlatformError('无法读取历史聊天'))
+      .finally(() => setHistoryLoading(false))
+  }, [])
+
+  useEffect(() => () => {
+    if (conversationSaveTimer.current !== null) window.clearTimeout(conversationSaveTimer.current)
   }, [])
 
   useEffect(() => {
@@ -67,10 +84,65 @@ export default function App() {
     return () => window.removeEventListener('keydown', listener)
   }, [workspace])
 
+  const persistConversation = useCallback((messages: ConversationRecordMessage[]) => {
+    if (!activeConversationId) return
+    const firstUser = messages.find((message) => message.role === 'user')
+    const title = firstUser?.content.replace(/\s+/g, ' ').slice(0, 36) || '新对话'
+    const updatedAt = new Date().toISOString()
+    setConversations((current) => current
+      .map((conversation) => conversation.id === activeConversationId
+        ? { ...conversation, title, messages, updated_at: updatedAt }
+        : conversation)
+      .sort((left, right) => right.updated_at.localeCompare(left.updated_at)))
+    if (conversationSaveTimer.current !== null) window.clearTimeout(conversationSaveTimer.current)
+    conversationSaveTimer.current = window.setTimeout(() => {
+      void api.updateConversation(activeConversationId, title, messages)
+        .then((saved) => setConversations((current) => current
+          .map((conversation) => conversation.id === saved.id ? saved : conversation)
+          .sort((left, right) => right.updated_at.localeCompare(left.updated_at))))
+        .catch(() => setPlatformError('历史聊天保存失败'))
+    }, 300)
+  }, [activeConversationId])
+
   if (workspace.loading) return <div className="grid min-h-screen place-items-center bg-ink text-sm text-slate-500">Opening workspace…</div>
   if (!workspace.project) return <div className="grid min-h-screen place-items-center bg-ink text-sm text-red-300">{workspace.error ?? 'Project unavailable'}</div>
 
   const { project } = workspace
+  const activeConversation = conversations.find((item) => item.id === activeConversationId) ?? null
+
+  const startConversation = async (prompt: string) => {
+    setStartingConversation(true)
+    setPlatformError(null)
+    try {
+      const title = prompt.replace(/\s+/g, ' ').slice(0, 36) || '新对话'
+      const created = await api.createConversation(title)
+      setConversations((current) => [created, ...current])
+      setInitialConversationPrompt(prompt)
+      setActiveConversationId(created.id)
+      setActivePanel(null)
+    } catch (error) {
+      setPlatformError(error instanceof Error ? error.message : '无法创建对话')
+    } finally {
+      setStartingConversation(false)
+    }
+  }
+
+  const openConversation = (conversation: ConversationRecord) => {
+    setInitialConversationPrompt(null)
+    setActiveConversationId(conversation.id)
+    setActivePanel(null)
+  }
+
+  const returnHome = () => {
+    setActiveConversationId(null)
+    setInitialConversationPrompt(null)
+    setActivePanel(null)
+  }
+
+  if (!activeConversation) {
+    return <ChatHome conversations={conversations} loading={historyLoading} starting={startingConversation} onStart={startConversation} onOpen={openConversation} />
+  }
+
   const deploy = async () => {
     setDeploying(true)
     setPlatformError(null)
@@ -129,14 +201,16 @@ export default function App() {
   }
 
   return (
-    <main className="relative isolate flex h-dvh min-h-0 flex-col overflow-hidden bg-ink text-slate-100">
+    <main className="grid h-dvh min-h-0 grid-cols-[260px_minmax(0,1fr)] overflow-hidden bg-ink text-slate-100 max-md:grid-cols-1">
+      <ConversationSidebar conversations={conversations} loading={historyLoading} activeConversationId={activeConversation.id} onHome={returnHome} onNew={returnHome} onOpen={openConversation} />
+      <div className="relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden">
       <header className="flex h-12 shrink-0 items-center gap-2 overflow-hidden border-b border-line bg-[#0b0e13] px-3">
-        <div className="mr-3 flex shrink-0 items-center gap-2">
+        <button onClick={returnHome} className="mr-3 hidden shrink-0 items-center gap-2 max-md:flex" title="返回首页" aria-label="返回首页">
           <span className="grid size-7 place-items-center rounded-lg bg-acid text-ink"><Sparkles size={15} strokeWidth={2.5} /></span>
           <span className="text-sm font-bold tracking-tight">atoms</span>
-          <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[9px] text-slate-500">TEAM</span>
-          {workspace.hostedDemo && <span className="rounded bg-acid/10 px-1.5 py-0.5 font-mono text-[9px] text-acid" title="Static hosted demo; connect VITE_API_URL for the full platform">HOSTED DEMO</span>}
-        </div>
+          <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">TEAM</span>
+          {workspace.hostedDemo && <span className="rounded bg-acid/10 px-1.5 py-0.5 font-mono text-[10px] text-acid" title="Static hosted demo; connect VITE_API_URL for the full platform">HOSTED DEMO</span>}
+        </button>
         <div className="hidden min-w-0 items-center gap-2 text-xs text-slate-400 xl:flex">
           <Box size={13} className="shrink-0" /><span className="truncate text-slate-200">{project.name}</span><span className="text-slate-600">/</span><GitBranch size={12} /><span>main</span>
         </div>
@@ -153,11 +227,11 @@ export default function App() {
                 </span>
               )
             })}
-            <span className="ml-1 px-1 font-mono text-[9px] text-slate-500">{agentOverview.totalTasks ? `${agentOverview.completedTasks}/${agentOverview.totalTasks}` : 'agents'}</span>
+            <span className="ml-1 px-1 font-mono text-[10px] text-slate-500">{agentOverview.totalTasks ? `${agentOverview.completedTasks}/${agentOverview.totalTasks}` : 'agents'}</span>
           </div>
 
-          {usage && <span title={`${usage.total_tokens} / ${usage.monthly_limit} tokens`} className="flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[9px] text-slate-500"><Coins size={11} />{compactNumber(usage.total_tokens)}/{compactNumber(usage.monthly_limit)}</span>}
-          {(workspace.error || platformError) && <span className="mr-2 max-w-48 truncate text-[10px] text-red-300">{workspace.error ?? platformError}</span>}
+          {usage && <span title={`${usage.total_tokens} / ${usage.monthly_limit} tokens`} className="flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[10px] text-slate-500"><Coins size={11} />{compactNumber(usage.total_tokens)}/{compactNumber(usage.monthly_limit)}</span>}
+          {(workspace.error || platformError) && <span className="mr-2 max-w-48 truncate text-[11px] text-red-300">{workspace.error ?? platformError}</span>}
           <button onClick={() => setActivePanel('code')} className={`top-action ${activePanel === 'code' ? 'bg-white/5 text-white' : ''}`}><Code2 size={13} /> Code</button>
           <button onClick={() => setActivePanel('preview')} className={`top-action ${activePanel === 'preview' ? 'bg-white/5 text-white' : ''}`}><Eye size={13} /> Page</button>
           <button onClick={toggleTerminal} className={`top-action ${terminalOpen && activePanel === 'code' ? 'text-white' : ''}`}><PanelBottom size={13} /> Terminal</button>
@@ -178,15 +252,24 @@ export default function App() {
 
       <div className="relative z-0 flex min-h-0 flex-1 overflow-hidden">
         <div className={`min-h-0 min-w-0 shrink-0 overflow-hidden transition-[width] duration-200 ${activePanel && layoutMode === 'split' ? 'w-[42%] min-w-[360px]' : 'w-full max-w-[760px]'}`}>
-          <AgentPanel projectId={project.id} onApply={workspace.applyPatch} onOverviewChange={setAgentOverview} />
+          <AgentPanel
+            key={activeConversation.id}
+            projectId={project.id}
+            initialMessages={activeConversation.messages}
+            initialPrompt={initialConversationPrompt ?? undefined}
+            onInitialPromptConsumed={() => setInitialConversationPrompt(null)}
+            onConversationChange={persistConversation}
+            onApply={workspace.applyPatch}
+            onOverviewChange={setAgentOverview}
+          />
         </div>
 
         {activePanel && (
           <section className={`workspace-panel-enter flex min-h-0 min-w-0 flex-col overflow-hidden border-l border-line bg-[#0b0e13] ${layoutMode === 'split' ? 'relative flex-1' : 'absolute inset-y-0 right-0 z-30 w-[min(72vw,980px)] shadow-[-28px_0_70px_#000b]'}`}>
             <header className="flex h-11 shrink-0 items-center border-b border-line bg-panel px-3">
               {activePanel === 'code' ? <Code2 size={14} className="mr-2 text-violet" /> : <Eye size={14} className="mr-2 text-violet" />}
-              <span className="text-xs font-semibold text-slate-300">{activePanel === 'code' ? 'Code workspace' : 'Page preview'}</span>
-              <span className="ml-3 truncate font-mono text-[10px] text-slate-600">{activePanel === 'code' ? workspace.selectedPath : `preview.atoms.local · v${project.version}`}</span>
+              <span className="text-sm font-semibold text-slate-300">{activePanel === 'code' ? 'Code workspace' : 'Page preview'}</span>
+              <span className="ml-3 truncate font-mono text-[11px] text-slate-600">{activePanel === 'code' ? workspace.selectedPath : `preview.atoms.local · v${project.version}`}</span>
               <button onClick={() => setActivePanel(null)} className="ml-auto grid size-7 place-items-center rounded-md text-slate-500 hover:bg-white/5 hover:text-slate-200" aria-label="Close workspace panel"><X size={14} /></button>
             </header>
 
@@ -194,14 +277,14 @@ export default function App() {
               {activePanel === 'code' && (
                 <div className="grid h-full min-h-0 grid-cols-[220px_minmax(0,1fr)]">
                   <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden border-r border-line bg-[#0b0e13]">
-                    <div className="flex h-10 shrink-0 items-center px-3 text-[10px] font-semibold uppercase tracking-[.14em] text-slate-500">Explorer <span className="ml-auto font-mono normal-case tracking-normal">{project.files.length}</span></div>
+                    <div className="flex h-10 shrink-0 items-center px-3 text-[11px] font-semibold uppercase tracking-[.14em] text-slate-500">Explorer <span className="ml-auto font-mono normal-case tracking-normal">{project.files.length}</span></div>
                     <div className="min-h-0 flex-1 overflow-y-auto px-1"><FileTree files={project.files} selected={workspace.selectedPath} onSelect={workspace.selectFile} /></div>
-                    <div className="border-t border-line p-3 text-[10px] text-slate-600">Shared VFS · v{project.version}</div>
+                    <div className="border-t border-line p-3 text-[11px] text-slate-600">Shared VFS · v{project.version}</div>
                   </aside>
 
                   <div className={`grid min-h-0 min-w-0 ${terminalOpen ? 'grid-rows-[minmax(0,1fr)_150px]' : 'grid-rows-1'}`}>
                     <div className="relative z-0 flex min-h-0 min-w-0 flex-col overflow-hidden">
-                      <div className="flex h-9 shrink-0 items-center border-b border-line bg-[#0b0e13] px-3 text-[11px] text-slate-400"><Code2 size={12} className="mr-2 text-violet" /><span className="truncate">{workspace.selectedPath}</span>{workspace.dirty && <span className="ml-2 size-1.5 rounded-full bg-acid" />}</div>
+                      <div className="flex h-9 shrink-0 items-center border-b border-line bg-[#0b0e13] px-3 text-xs text-slate-400"><Code2 size={12} className="mr-2 text-violet" /><span className="truncate">{workspace.selectedPath}</span>{workspace.dirty && <span className="ml-2 size-1.5 rounded-full bg-acid" />}</div>
                       <div className="min-h-0 flex-1"><CodeEditor path={workspace.selectedPath} value={workspace.draft} onChange={workspace.setDraft} /></div>
                     </div>
                     {terminalOpen && <div className="min-h-0 border-t border-line bg-[#090b10]"><TerminalPanel version={project.version} fileCount={project.files.length} repairJob={repairJob} repairRun={repairRun} /></div>}
@@ -213,6 +296,7 @@ export default function App() {
             </div>
           </section>
         )}
+      </div>
       </div>
     </main>
   )

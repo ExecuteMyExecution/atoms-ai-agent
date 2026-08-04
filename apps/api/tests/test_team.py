@@ -10,7 +10,7 @@ from atoms_api.services.vfs import InMemoryVFS
 
 
 @pytest.mark.asyncio
-async def test_team_workflow_streams_all_roles_tasks_handoffs_and_patch() -> None:
+async def test_team_leader_routes_only_needed_roles_and_streams_patch() -> None:
     vfs = InMemoryVFS()
     project = await vfs.create_project("Team test")
     contexts = SharedContextStore()
@@ -27,20 +27,19 @@ async def test_team_workflow_streams_all_roles_tasks_handoffs_and_patch() -> Non
     )
 
     assert "event: team.started" in output
-    assert output.count("event: task.created") == 7
-    assert output.count("event: agent.started") == 7
-    assert output.count("event: agent.communication") == 7
+    assert output.count("event: task.created") == 4
+    assert output.count("event: agent.started") == 4
     assert "event: patch.proposed" in output
+    assert "event: team.answer" in output
     assert "event: team.done" in output
     assert "event: team.error" not in output
     assert {event["data"].get("role") for event in publisher.events if event["event"] == "agent.started"} == {
         "team_leader",
-        "product_manager",
-        "architect",
         "ui_designer",
         "engineer",
         "qa_engineer",
     }
+    assert not any(event["event"] == "agent.message.delta" for event in publisher.events)
 
     started_frame = next(
         frame for frame in output.split("\n\n") if frame.startswith("event: team.started")
@@ -49,9 +48,71 @@ async def test_team_workflow_streams_all_roles_tasks_handoffs_and_patch() -> Non
     run = await contexts.get_run(run_id)
     assert run.status == "completed"
     assert all(task.status == "completed" for task in run.tasks)
-    assert len(run.messages) == 7
-    assert run.tasks[3].dependencies == ["product_spec"]
-    assert run.tasks[4].dependencies == ["architecture", "ui_design"]
+    assert len(run.messages) == 4
+    assert run.tasks[1].role == "ui_designer"
+    assert run.tasks[2].dependencies == ["ui_design"]
+    assert run.tasks[3].dependencies == ["implementation"]
+
+
+class MissingEngineerAndPatchProvider:
+    def __init__(self) -> None:
+        self.engineer_calls = 0
+
+    async def stream(self, *, prompt: str, context: dict[str, object]):
+        del prompt
+        stage = context.get("stage")
+        role = context.get("role")
+        if stage == "team_route":
+            response = (
+                "```atoms-route\n"
+                '{"summary":"先完善界面方案","reason":"需要 UI 设计",'
+                '"agents":["ui_designer"]}\n'
+                "```"
+            )
+        elif role == "ui_designer":
+            response = "界面方案已完成。"
+        elif role == "engineer":
+            self.engineer_calls += 1
+            response = (
+                "这里是实现思路，但没有补丁。"
+                if self.engineer_calls == 1
+                else (
+                    "已补充可应用的增量修改。\n\n"
+                    "```atoms-patch\n"
+                    '{"base_version":1,"message":"实现 P1",'
+                    '"operations":[{"type":"create","path":"src/p1.js",'
+                    '"content":"export const p1 = true"}]}\n'
+                    "```"
+                )
+            )
+        else:
+            response = "完成。"
+        for start in range(0, len(response), 32):
+            yield response[start : start + 32]
+
+
+@pytest.mark.asyncio
+async def test_implementation_intent_forces_engineer_and_retries_missing_patch() -> None:
+    vfs = InMemoryVFS()
+    project = await vfs.create_project("Delivery test")
+    contexts = SharedContextStore()
+    publisher = MemoryEventPublisher()
+    provider = MissingEngineerAndPatchProvider()
+    orchestrator = TeamOrchestrator(
+        vfs=vfs,
+        provider=provider,
+        context_store=contexts,
+        publisher=publisher,
+    )
+
+    output = "".join(
+        [chunk async for chunk in orchestrator.stream_run(project.id, "继续做 P1 实现")]
+    )
+
+    assert provider.engineer_calls == 2
+    assert '"role": "engineer"' in output
+    assert "event: patch.proposed" in output
+    assert "平台将自动应用" in output
 
 
 class FailingPublisher:

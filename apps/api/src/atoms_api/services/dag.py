@@ -105,3 +105,91 @@ def default_team_dag() -> TaskDAG:
             ),
         ]
     )
+
+
+def routed_team_dag(selected_roles: list[AgentRole]) -> TaskDAG:
+    """Build the smallest valid team graph selected by the Team Leader."""
+
+    canonical_roles = [
+        AgentRole.PRODUCT_MANAGER,
+        AgentRole.ARCHITECT,
+        AgentRole.UI_DESIGNER,
+        AgentRole.ENGINEER,
+        AgentRole.QA_ENGINEER,
+    ]
+    selected = {role for role in selected_roles if role in canonical_roles}
+    tasks = [DAGTask("leader_plan", "Route the request", AgentRole.TEAM_LEADER)]
+
+    if AgentRole.PRODUCT_MANAGER in selected:
+        tasks.append(
+            DAGTask(
+                "product_spec",
+                "Clarify product requirements",
+                AgentRole.PRODUCT_MANAGER,
+                ("leader_plan",),
+            )
+        )
+    if AgentRole.ARCHITECT in selected:
+        tasks.append(
+            DAGTask(
+                "architecture",
+                "Design the solution",
+                AgentRole.ARCHITECT,
+                ("product_spec",)
+                if AgentRole.PRODUCT_MANAGER in selected
+                else ("leader_plan",),
+            )
+        )
+    if AgentRole.UI_DESIGNER in selected:
+        tasks.append(
+            DAGTask(
+                "ui_design",
+                "Design the user experience",
+                AgentRole.UI_DESIGNER,
+                ("product_spec",)
+                if AgentRole.PRODUCT_MANAGER in selected
+                else ("leader_plan",),
+            )
+        )
+    if AgentRole.ENGINEER in selected:
+        dependencies = tuple(
+            task_id
+            for role, task_id in (
+                (AgentRole.ARCHITECT, "architecture"),
+                (AgentRole.UI_DESIGNER, "ui_design"),
+                (AgentRole.PRODUCT_MANAGER, "product_spec"),
+            )
+            if role in selected
+        ) or ("leader_plan",)
+        tasks.append(
+            DAGTask(
+                "implementation",
+                "Produce an incremental patch",
+                AgentRole.ENGINEER,
+                dependencies,
+            )
+        )
+    if AgentRole.QA_ENGINEER in selected:
+        dependencies = (
+            ("implementation",)
+            if AgentRole.ENGINEER in selected
+            else tuple(
+                task_id
+                for role, task_id in (
+                    (AgentRole.ARCHITECT, "architecture"),
+                    (AgentRole.UI_DESIGNER, "ui_design"),
+                    (AgentRole.PRODUCT_MANAGER, "product_spec"),
+                )
+                if role in selected
+            )
+            or ("leader_plan",)
+        )
+        tasks.append(
+            DAGTask(
+                "qa_validation",
+                "Validate the proposed change",
+                AgentRole.QA_ENGINEER,
+                dependencies,
+            )
+        )
+    return TaskDAG(tasks)

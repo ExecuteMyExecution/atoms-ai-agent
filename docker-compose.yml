@@ -74,8 +74,11 @@ services:
       DEPLOYMENT_BASE_URL: ${DEPLOYMENT_BASE_URL:-http://localhost:8000/api/v1/sites}
       RUNNER_URL: ${RUNNER_URL:-}
       RUNNER_SHARED_TOKEN: ${RUNNER_SHARED_TOKEN:-atoms-runner-development-only}
+      CONVERSATION_STORE_PATH: /app/data/conversations.json
     ports:
       - "8000:8000"
+    volumes:
+      - conversation_data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -124,3 +127,4 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
+  conversation_data:

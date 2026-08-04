@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     runner_url: str | None = None
     runner_shared_token: str = "atoms-runner-development-only"
     runner_request_timeout: float = 135.0
+    conversation_store_path: str = "data/conversations.json"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

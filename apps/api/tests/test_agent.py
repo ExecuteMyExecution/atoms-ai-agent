@@ -72,18 +72,26 @@ async def test_deepseek_provider_streams_chat_completion_deltas() -> None:
         [
             chunk
             async for chunk in provider.stream(
-                prompt="Build a page",
-                context={"instructions": "Return an incremental patch."},
+                prompt="继续刚才的页面设计",
+                context={
+                    "instructions": "Return an incremental patch.",
+                    "latest_user_message": "继续刚才的页面设计",
+                    "conversation_history": [
+                        {"role": "user", "content": "请用中文设计一个页面"},
+                        {"role": "assistant", "content": "我会先给出方案。"},
+                    ],
+                },
             )
         ]
     )
 
     assert output == "hello world"
-    assert completions.request == {
-        "model": "deepseek-v4-pro",
-        "messages": [
-            {"role": "system", "content": "Return an incremental patch."},
-            {"role": "user", "content": "Build a page"},
-        ],
-        "stream": True,
-    }
+    assert completions.request["model"] == "deepseek-v4-pro"
+    assert completions.request["stream"] is True
+    assert "same language" in completions.request["messages"][0]["content"]
+    assert "Simplified Chinese" in completions.request["messages"][0]["content"]
+    assert completions.request["messages"][1:] == [
+        {"role": "user", "content": "请用中文设计一个页面"},
+        {"role": "assistant", "content": "我会先给出方案。"},
+        {"role": "user", "content": "继续刚才的页面设计"},
+    ]

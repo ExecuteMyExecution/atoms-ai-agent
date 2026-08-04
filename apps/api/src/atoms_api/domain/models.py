@@ -76,9 +76,15 @@ class SnapshotResponse(BaseModel):
     created_at: datetime
 
 
+class ConversationTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=6_000)
+
+
 class ChatRequest(BaseModel):
     project_id: str
     message: str = Field(min_length=1, max_length=20_000)
+    history: list[ConversationTurn] = Field(default_factory=list, max_length=16)
 
 
 class AgentRole(StrEnum):
@@ -88,6 +94,32 @@ class AgentRole(StrEnum):
     UI_DESIGNER = "ui_designer"
     ENGINEER = "engineer"
     QA_ENGINEER = "qa_engineer"
+
+
+class ConversationMessageRecord(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=20_000)
+    agent_role: AgentRole | None = None
+    created_at: datetime
+
+
+class CreateConversationRequest(BaseModel):
+    title: str = Field(default="新对话", min_length=1, max_length=80)
+
+
+class UpdateConversationRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    messages: list[ConversationMessageRecord] = Field(default_factory=list, max_length=200)
+
+
+class ConversationResponse(BaseModel):
+    id: str
+    tenant_id: str
+    title: str
+    messages: list[ConversationMessageRecord]
+    created_at: datetime
+    updated_at: datetime
 
 
 class TaskStatus(StrEnum):
@@ -116,6 +148,7 @@ class AgentMessageResponse(BaseModel):
 class TeamRunRequest(BaseModel):
     project_id: str
     message: str = Field(min_length=1, max_length=20_000)
+    history: list[ConversationTurn] = Field(default_factory=list, max_length=16)
 
 
 class TeamRunResponse(BaseModel):

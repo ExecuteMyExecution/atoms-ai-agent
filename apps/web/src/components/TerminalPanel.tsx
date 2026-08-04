@@ -22,7 +22,7 @@ export function TerminalPanel({ version, fileCount, repairJob, repairRun }: Term
     const instance = new Terminal({
       disableStdin: true,
       convertEol: true,
-      fontSize: 12,
+      fontSize: 13,
       rows: 5,
       theme: { background: '#090b10', foreground: '#aeb7c8', green: '#b6ff6a', cyan: '#8c7cff' },
     })

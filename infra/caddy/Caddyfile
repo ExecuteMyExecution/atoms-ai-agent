@@ -1,0 +1,9 @@
+{$CADDY_DOMAIN} {
+  encode zstd gzip
+
+  basic_auth {
+    {$CADDY_BASIC_USER} {$CADDY_BASIC_HASH}
+  }
+
+  reverse_proxy web:80
+}

@@ -1,4 +1,4 @@
-import type { AgentEvent, BuildRepairJob, Deployment, Patch, Project, ProjectSummary, UsageSummary } from '../types'
+import type { AgentEvent, BuildRepairJob, ConversationMessage, ConversationRecord, ConversationRecordMessage, Deployment, Patch, Project, ProjectSummary, UsageSummary } from '../types'
 
 const API_URL = import.meta.env.VITE_API_URL ?? '/api/v1'
 
@@ -46,34 +46,52 @@ export const api = {
   getRepairJob: (jobId: string) => request<BuildRepairJob>(`/build-repair-jobs/${jobId}`),
   cancelRepairJob: (jobId: string) =>
     request<BuildRepairJob>(`/build-repair-jobs/${jobId}`, { method: 'DELETE' }),
+  listConversations: () => request<ConversationRecord[]>('/conversations'),
+  createConversation: (title: string) =>
+    request<ConversationRecord>('/conversations', {
+      method: 'POST',
+      body: JSON.stringify({ title }),
+    }),
+  updateConversation: (id: string, title: string, messages: ConversationRecordMessage[]) =>
+    request<ConversationRecord>(`/conversations/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ title, messages }),
+    }),
 }
 
 export async function streamAgent(
   projectId: string,
   message: string,
+  history: ConversationMessage[],
   onEvent: (event: AgentEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
-  return streamEndpoint('/agent/chat', projectId, message, onEvent)
+  return streamEndpoint('/agent/chat', projectId, message, history, onEvent, signal)
 }
 
 export async function streamTeam(
   projectId: string,
   message: string,
+  history: ConversationMessage[],
   onEvent: (event: AgentEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
-  return streamEndpoint('/agent/team', projectId, message, onEvent)
+  return streamEndpoint('/agent/team', projectId, message, history, onEvent, signal)
 }
 
 async function streamEndpoint(
   path: string,
   projectId: string,
   message: string,
+  history: ConversationMessage[],
   onEvent: (event: AgentEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   const response = await fetch(`${API_URL}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({ project_id: projectId, message }),
+    body: JSON.stringify({ project_id: projectId, message, history }),
+    signal,
   })
   if (!response.ok || !response.body) throw new Error(`Agent request failed (${response.status})`)
 

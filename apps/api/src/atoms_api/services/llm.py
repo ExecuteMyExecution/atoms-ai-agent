@@ -16,7 +16,15 @@ class DemoProvider:
         version = context["version"]
         role = context.get("role")
         stage = context.get("stage")
-        if stage == "leader_plan":
+        if stage == "team_route":
+            response = (
+                "```atoms-route\n"
+                '{"summary":"I will use only the roles needed for this visible change.",'
+                '"reason":"This request needs interface guidance, implementation, and focused validation.",'
+                '"agents":["ui_designer","engineer","qa_engineer"]}\n'
+                "```"
+            )
+        elif stage == "leader_plan":
             response = "Plan: confirm the user outcome, protect the sandbox boundary, make one focused UI change, and verify the resulting patch."
         elif role == "product_manager":
             response = "Outcome: the requested improvement is visible immediately. Acceptance: intent is clear, existing interactions remain intact, and no server execution is introduced."
@@ -65,10 +73,11 @@ class OpenAIResponsesProvider:
         self._model = model
 
     async def stream(self, *, prompt: str, context: dict[str, Any]) -> AsyncIterator[str]:
+        history = conversation_history(context)
         stream = await self._client.responses.create(
             model=self._model,
-            instructions=str(context.get("instructions") or SYSTEM_PROMPT),
-            input=prompt,
+            instructions=model_instructions(context),
+            input=[*history, {"role": "user", "content": prompt}] if history else prompt,
             stream=True,
         )
         async for event in stream:
@@ -102,8 +111,9 @@ class DeepSeekChatProvider:
             messages=[
                 {
                     "role": "system",
-                    "content": str(context.get("instructions") or SYSTEM_PROMPT),
+                    "content": model_instructions(context),
                 },
+                *conversation_history(context),
                 {"role": "user", "content": prompt},
             ],
             stream=True,
@@ -136,6 +146,47 @@ Do not rewrite an entire existing file. Do not use absolute paths or parent trav
 """
 
 ENGINEER_PROMPT = SYSTEM_PROMPT.replace("single engineering agent", "Engineer in a multi-agent team")
+
+CONVERSATION_PROMPT = """Use the prior conversation messages as context and continue from them when the
+user refers to earlier work. Respond in the same language as the latest user message unless the user
+explicitly requests another language. Keep code, identifiers, and protocol block names unchanged when
+translation would make them invalid. Never claim that conversation context is unavailable when it was
+provided."""
+
+USER_FACING_FORMAT_PROMPT = """Do not reveal hidden chain-of-thought. Give the user a concise delivery
+report in polished Markdown. Prefer short headings and bullet or numbered lists over dense paragraphs.
+When applicable, structure the response as: a clear result headline, `## 已完成` with concrete outcomes,
+`## 变更` with files or capabilities changed, and `## 下一步` with exactly one useful question or action.
+Use equivalent headings in the user's language. Distinguish proposals from changes that were actually
+applied, and never claim delivery based only on a project version number."""
+
+
+def model_instructions(context: dict[str, Any]) -> str:
+    base = str(context.get("instructions") or SYSTEM_PROMPT).rstrip()
+    latest = str(context.get("latest_user_message") or "")
+    language = (
+        "The latest end-user message is in Chinese. You must respond in Simplified Chinese."
+        if re.search(r"[\u3400-\u9fff]", latest)
+        else "Match the language of the latest end-user message."
+    )
+    formatting = (
+        ""
+        if context.get("stage") == "team_route"
+        else f"\n\n{USER_FACING_FORMAT_PROMPT}"
+    )
+    return f"{base}\n\n{CONVERSATION_PROMPT}\n{language}{formatting}"
+
+
+def conversation_history(context: dict[str, Any]) -> list[dict[str, str]]:
+    result: list[dict[str, str]] = []
+    for item in context.get("conversation_history") or []:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = item.get("content")
+        if role in {"user", "assistant"} and isinstance(content, str) and content.strip():
+            result.append({"role": role, "content": content[:6_000]})
+    return result[-16:]
 
 
 def json_string(value: str) -> str:

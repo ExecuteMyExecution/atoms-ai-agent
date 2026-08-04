@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from atoms_api.api.routes import (
     agent,
     builds,
+    conversations,
     deployments,
     health,
     projects,
@@ -19,6 +20,7 @@ from atoms_api.core.errors import AtomsError
 from atoms_api.services.agent import AgentService
 from atoms_api.services.auth import DevelopmentAuthenticator, SupabaseJWTAuthenticator
 from atoms_api.services.build import BuildService
+from atoms_api.services.conversations import ConversationStore
 from atoms_api.services.deployment import (
     InMemoryArtifactStore,
     MinioArtifactStore,
@@ -130,6 +132,7 @@ def create_app(
     app.state.vfs = vfs
     app.state.authenticator = authenticator
     app.state.usage_meter = usage_meter
+    app.state.conversations = ConversationStore(active_settings.conversation_store_path)
     agent_service = AgentService(vfs=vfs, provider=provider)
     app.state.agent = agent_service
     app.state.context_store = context_store
@@ -185,6 +188,7 @@ def create_app(
 
     app.include_router(health.router, prefix="/api/v1")
     app.include_router(projects.router, prefix="/api/v1")
+    app.include_router(conversations.router, prefix="/api/v1")
     app.include_router(agent.router, prefix="/api/v1")
     app.include_router(usage.router, prefix="/api/v1")
     app.include_router(deployments.router, prefix="/api/v1")

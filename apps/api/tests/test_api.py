@@ -7,7 +7,13 @@ from atoms_api.main import create_app
 
 def test_deepseek_provider_requires_api_key() -> None:
     with pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
-        create_app(Settings(llm_provider="deepseek", event_bus_mode="memory"))
+        create_app(
+            Settings(
+                llm_provider="deepseek",
+                deepseek_api_key=None,
+                event_bus_mode="memory",
+            )
+        )
 
 
 def test_project_and_agent_http_contract() -> None:
@@ -58,7 +64,14 @@ def test_team_agent_http_contract() -> None:
 
         response = client.post(
             "/api/v1/agent/team",
-            json={"project_id": project_id, "message": "Improve the hero"},
+            json={
+                "project_id": project_id,
+                "message": "继续刚才的对话",
+                "history": [
+                    {"role": "user", "content": "请用中文给出设计方案"},
+                    {"role": "assistant", "content": "好的，我先分析需求。"},
+                ],
+            },
         )
         assert response.status_code == 200
         assert "event: task.created" in response.text
