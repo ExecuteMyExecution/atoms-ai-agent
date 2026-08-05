@@ -46,6 +46,7 @@ jobs:
       - name: Test and build web
         run: |
           pnpm install --frozen-lockfile
+          pnpm --dir apps/web lint
           pnpm --dir apps/web test
           pnpm --dir apps/web build
 

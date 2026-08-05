@@ -73,7 +73,7 @@ function messagesFromText(text: string): ImportedConversationMessage[] {
 
 export function parseConversationFile(name: string, text: string): ImportedConversationMessage[] {
   const lowerName = name.toLowerCase()
-  let messages: ImportedConversationMessage[] = []
+  let messages: ImportedConversationMessage[]
   if (lowerName.endsWith('.json')) {
     messages = messagesFromJson(JSON.parse(text))
   } else if (lowerName.endsWith('.jsonl')) {

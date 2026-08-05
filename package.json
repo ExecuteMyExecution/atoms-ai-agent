@@ -7,6 +7,7 @@
     "dev:web": "pnpm --dir apps/web dev",
     "build:web": "pnpm --dir apps/web build",
     "test:web": "pnpm --dir apps/web test",
+    "lint:web": "pnpm --dir apps/web lint",
     "build:site": "pnpm build:web && node scripts/build-site.mjs"
   }
 }

@@ -86,7 +86,7 @@ export function useProject() {
       setSelectedPath(firstPath)
       setDraft(current.files.find((file) => file.path === firstPath)?.content ?? '')
       setError(null)
-    } catch (cause) {
+    } catch {
       const demo = hostedDemoProject()
       setProject(demo)
       setSelectedPath('src/main.js')
@@ -99,6 +99,11 @@ export function useProject() {
   }, [selectedPath])
 
   useEffect(() => {
+    // Mount-time fetch: `load` sets state synchronously before awaiting, which
+    // react-hooks/set-state-in-effect flags. Moving it out needs a data-fetching
+    // library or Suspense; `loading` already starts true, so the extra render is
+    // the one React would do anyway.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void load()
     // Initial load must run only once; file selection has its own state transition.
     // eslint-disable-next-line react-hooks/exhaustive-deps

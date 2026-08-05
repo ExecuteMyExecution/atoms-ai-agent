@@ -129,8 +129,9 @@ Vite 会把 `/api` 代理到 `http://localhost:8000`。仓库使用 pnpm 11 的�
 ## 测试与构建
 
 ```bash
-python -m pytest apps/api/tests
-python -m pytest apps/runner/tests
+python -m pytest apps/api/tests apps/runner/tests
+python -m ruff check apps/api apps/runner
+pnpm --dir apps/web lint
 pnpm --dir apps/web test
 pnpm --dir apps/web build
 ```
