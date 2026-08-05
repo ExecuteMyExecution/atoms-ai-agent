@@ -84,7 +84,7 @@ export function parseConversationFile(name: string, text: string): ImportedConve
   } else {
     messages = messagesFromText(text)
   }
-  if (!messages.length) throw new Error('No user or assistant messages were found in this file')
+  if (!messages.length) throw new Error('这个文件里没有找到用户或助手消息')
   return messages.slice(-100)
 }
 

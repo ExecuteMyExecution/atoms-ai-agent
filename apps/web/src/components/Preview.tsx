@@ -11,12 +11,12 @@ export function Preview({ files, version, publishedUrl }: { files: FileRecord[];
   return (
     <section className="relative isolate flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[#dfe2e8]">
       <div className="relative z-10 flex h-11 shrink-0 items-center gap-2 border-b border-black/10 bg-[#f6f7f9] px-3 text-slate-600">
-        <button className="rounded-md p-1.5 hover:bg-black/5" onClick={() => setNonce((value) => value + 1)} aria-label="Refresh preview"><RefreshCcw size={14} /></button>
+        <button className="rounded-md p-1.5 hover:bg-black/5" onClick={() => setNonce((value) => value + 1)} aria-label="刷新预览"><RefreshCcw size={14} /></button>
         <div className="flex-1 truncate rounded-lg border border-black/10 bg-white px-3 py-1.5 text-center font-mono text-[11px]">{publishedUrl ?? `preview.atoms.local · v${version}`}</div>
-        {publishedUrl ? <a href={publishedUrl} target="_blank" rel="noreferrer" className="rounded-md p-1.5 hover:bg-black/5" aria-label="Open published site"><ExternalLink size={14} /></a> : <ExternalLink size={14} />}
+        {publishedUrl ? <a href={publishedUrl} target="_blank" rel="noreferrer" className="rounded-md p-1.5 hover:bg-black/5" aria-label="打开已发布站点"><ExternalLink size={14} /></a> : <ExternalLink size={14} />}
       </div>
       <iframe
-        title="Project preview"
+        title="项目预览"
         key={nonce}
         srcDoc={srcDoc}
         sandbox="allow-scripts"

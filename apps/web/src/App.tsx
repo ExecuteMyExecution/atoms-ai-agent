@@ -8,7 +8,9 @@ import { ConversationSidebar } from './components/ConversationSidebar'
 import { FileTree } from './components/FileTree'
 import { Preview } from './components/Preview'
 import { TerminalPanel } from './components/TerminalPanel'
+import { Toasts } from './components/Toasts'
 import { useProject } from './state/useProject'
+import { useToasts } from './state/useToasts'
 import { api } from './lib/api'
 import { isRepairJobTerminal } from './lib/repair'
 import { nextMountedConversations } from './lib/panels'
@@ -27,7 +29,15 @@ const statusDot = {
   failed: 'bg-red-400',
 }
 
+const statusLabel = {
+  idle: '空闲',
+  running: '进行中',
+  completed: '已完成',
+  failed: '失败',
+}
+
 const compactNumber = (value: number) => value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)}m` : value >= 1_000 ? `${(value / 1_000).toFixed(1)}k` : String(value)
+
 
 const byRecency = (left: ConversationRecord, right: ConversationRecord) => right.updated_at.localeCompare(left.updated_at)
 
@@ -45,7 +55,7 @@ export default function App() {
   const [repairing, setRepairing] = useState(false)
   const [repairJob, setRepairJob] = useState<BuildRepairJob | null>(null)
   const [repairRun, setRepairRun] = useState<BuildRepairRun | null>(null)
-  const [platformError, setPlatformError] = useState<string | null>(null)
+  const { toasts, notify, dismiss } = useToasts()
   const [conversations, setConversations] = useState<ConversationRecord[]>([])
   const [historyLoading, setHistoryLoading] = useState(true)
   const [startingConversation, setStartingConversation] = useState(false)
@@ -94,9 +104,9 @@ export default function App() {
     void refreshUsage()
     api.listConversations()
       .then(setConversations)
-      .catch(() => setPlatformError('无法读取历史聊天'))
+      .catch(() => notify('error', '无法读取历史聊天'))
       .finally(() => setHistoryLoading(false))
-  }, [])
+  }, [notify])
 
   useEffect(() => {
     const timers = conversationSaveTimers.current
@@ -137,9 +147,9 @@ export default function App() {
         .then((saved) => setConversations((current) => current
           .map((conversation) => conversation.id === saved.id ? saved : conversation)
           .sort(byRecency)))
-        .catch(() => setPlatformError('历史聊天保存失败'))
+        .catch(() => notify('error', '历史聊天保存失败'))
     }, 300))
-  }, [])
+  }, [notify])
 
   const activeConversation = conversations.find((item) => item.id === activeConversationId) ?? null
 
@@ -159,7 +169,6 @@ export default function App() {
 
   const startConversation = async (prompt: string) => {
     setStartingConversation(true)
-    setPlatformError(null)
     try {
       const title = prompt.replace(/\s+/g, ' ').slice(0, 36) || '新对话'
       // The workspace must exist before the conversation so the record can own it.
@@ -171,7 +180,7 @@ export default function App() {
       setActiveConversationId(created.id)
       setWorkspaceProjectId(created.project_id ?? createdProject.id)
     } catch (error) {
-      setPlatformError(error instanceof Error ? error.message : '无法创建对话')
+      notify('error', error instanceof Error ? error.message : '无法创建对话')
     } finally {
       setStartingConversation(false)
     }
@@ -205,7 +214,6 @@ export default function App() {
   const deleteConversation = async (conversation: ConversationRecord) => {
     if (deletingConversationId) return
     setDeletingConversationId(conversation.id)
-    setPlatformError(null)
     // A debounced save for this conversation would 404 after the delete lands.
     const pending = conversationSaveTimers.current.get(conversation.id)
     if (pending !== undefined) {
@@ -220,7 +228,7 @@ export default function App() {
       markConversationRunning(conversation.id, false)
       if (conversation.id === activeConversationId) returnHome()
     } catch (error) {
-      setPlatformError(error instanceof Error ? error.message : '删除对话失败')
+      notify('error', error instanceof Error ? error.message : '删除对话失败')
     } finally {
       setDeletingConversationId(null)
     }
@@ -238,16 +246,17 @@ export default function App() {
   const deploy = async () => {
     if (!project) return
     setDeploying(true)
-    setPlatformError(null)
     try {
       const published = await api.deploy(project.id, project.version)
       setDeployment(published)
       if (published.artifact_durable === false) {
-        setPlatformError('对象存储不可用，产物只写入了内存，重启后该发布会失效')
+        notify('error', '对象存储不可用，产物只写入了内存，重启后该发布会失效')
+      } else {
+        notify('success', `已发布版本 ${published.project_version}`)
       }
       setActivePanel('preview')
     } catch (error) {
-      setPlatformError(error instanceof Error ? error.message : 'Deployment failed')
+      notify('error', error instanceof Error ? error.message : '发布失败')
     } finally {
       setDeploying(false)
     }
@@ -255,7 +264,6 @@ export default function App() {
   const verifyAndRepair = async () => {
     if (!project) return
     setRepairing(true)
-    setPlatformError(null)
     setActivePanel('code')
     setTerminalOpen(true)
     try {
@@ -271,21 +279,20 @@ export default function App() {
         await workspace.reload()
       }
       if (job.status !== 'succeeded' && job.status !== 'cancelled') {
-        setPlatformError(job.error ?? `Verify & repair ${job.status} after ${job.run?.attempts.length ?? 0} attempt(s)`)
+        notify('error', job.error ?? `验证与修复 ${job.status}，共尝试 ${job.run?.attempts.length ?? 0} 次`)
       }
     } catch (error) {
-      setPlatformError(error instanceof Error ? error.message : 'Verify & repair failed')
+      notify('error', error instanceof Error ? error.message : '验证与修复失败')
     } finally {
       setRepairing(false)
     }
   }
   const cancelRepair = async () => {
     if (!repairJob || isRepairJobTerminal(repairJob.status)) return
-    setPlatformError(null)
     try {
       setRepairJob(await api.cancelRepairJob(repairJob.id))
     } catch (error) {
-      setPlatformError(error instanceof Error ? error.message : 'Could not cancel repair')
+      notify('error', error instanceof Error ? error.message : '无法取消修复任务')
     }
   }
   const toggleTerminal = () => {
@@ -302,12 +309,7 @@ export default function App() {
       <ConversationSidebar conversations={conversations} loading={historyLoading} activeConversationId={activeConversationId} deletingConversationId={deletingConversationId} runningConversationIds={runningConversationIds} onHome={returnHome} onNew={returnHome} onOpen={openConversation} onDelete={deleteConversation} />
 
       <div className="relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden">
-        {!activeConversation && (
-          <>
-            {platformError && <div className="shrink-0 border-b border-line bg-red-400/5 px-4 py-2 text-[11px] text-red-300">{platformError}</div>}
-            <ChatHome starting={startingConversation} onStart={startConversation} />
-          </>
-        )}
+        {!activeConversation && <ChatHome starting={startingConversation} onStart={startConversation} />}
 
         <div className={activeConversation ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
           <header className="flex h-12 shrink-0 items-center gap-2 overflow-hidden border-b border-line bg-[#0b0e13] px-3">
@@ -315,40 +317,40 @@ export default function App() {
               <span className="grid size-7 place-items-center rounded-lg bg-acid text-ink"><Sparkles size={15} strokeWidth={2.5} /></span>
               <span className="text-sm font-bold tracking-tight">atoms</span>
               <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">TEAM</span>
-              {workspace.hostedDemo && <span className="rounded bg-acid/10 px-1.5 py-0.5 font-mono text-[10px] text-acid" title="Static hosted demo; connect VITE_API_URL for the full platform">HOSTED DEMO</span>}
+              {workspace.hostedDemo && <span className="rounded bg-acid/10 px-1.5 py-0.5 font-mono text-[10px] text-acid" title="静态托管演示；配置 VITE_API_URL 可接入完整平台">HOSTED DEMO</span>}
             </button>
             <div className="hidden min-w-0 items-center gap-2 text-xs text-slate-400 xl:flex">
               <Box size={13} className="shrink-0" /><span className="truncate text-slate-200">{project?.name ?? '正在打开工作区…'}</span><span className="text-slate-600">/</span><GitBranch size={12} /><span>main</span>
             </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
-              <div className="mr-1 flex items-center gap-1 rounded-lg border border-line bg-panel/70 p-1" aria-label="Agent team status">
+              <div className="mr-1 flex items-center gap-1 rounded-lg border border-line bg-panel/70 p-1" aria-label="Agent 团队状态">
                 {(Object.entries(roleMeta) as [AgentRole, typeof roleMeta[AgentRole]][]).map(([role, meta]) => {
                   const Icon = meta.icon
                   const status = agentOverview.statuses[role]
                   return (
-                    <span key={role} title={`${meta.name}: ${status}`} className={`relative grid size-6 place-items-center rounded-md ${status === 'running' ? 'bg-violet/15' : 'bg-white/[0.025]'}`}>
+                    <span key={role} title={`${meta.name}：${statusLabel[status]}`} className={`relative grid size-6 place-items-center rounded-md ${status === 'running' ? 'bg-violet/15' : 'bg-white/[0.025]'}`}>
                       <Icon size={11} className={`${meta.color} ${status === 'running' ? 'animate-pulse' : ''}`} />
                       <span className={`absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full ring-2 ring-panel ${statusDot[status]}`} />
                     </span>
                   )
                 })}
-                <span className="ml-1 px-1 font-mono text-[10px] text-slate-500">{agentOverview.totalTasks ? `${agentOverview.completedTasks}/${agentOverview.totalTasks}` : 'agents'}</span>
+                <span className="ml-1 px-1 font-mono text-[10px] text-slate-500">{agentOverview.totalTasks ? `${agentOverview.completedTasks}/${agentOverview.totalTasks}` : '未开始'}</span>
               </div>
 
-              {usage && <span title={`${usage.total_tokens} / ${usage.monthly_limit} tokens`} className="flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[10px] text-slate-500"><Coins size={11} />{compactNumber(usage.total_tokens)}/{compactNumber(usage.monthly_limit)}</span>}
-              {(workspace.error || platformError) && <span className="mr-2 max-w-48 truncate text-[11px] text-red-300">{workspace.error ?? platformError}</span>}
-              <button onClick={() => setActivePanel('code')} className={`top-action ${activePanel === 'code' ? 'bg-white/5 text-white' : ''}`}><Code2 size={13} /> Code</button>
-              <button onClick={() => setActivePanel('preview')} className={`top-action ${activePanel === 'preview' ? 'bg-white/5 text-white' : ''}`}><Eye size={13} /> Page</button>
-              <button onClick={toggleTerminal} className={`top-action ${terminalOpen && activePanel === 'code' ? 'text-white' : ''}`}><PanelBottom size={13} /> Terminal</button>
-              <button onClick={() => void workspace.save()} disabled={!workspace.dirty} className="top-action disabled:opacity-30"><Save size={13} /> Save</button>
+              {usage && <span title={`本月已用 ${usage.total_tokens} / ${usage.monthly_limit} tokens`} className="flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[10px] text-slate-500"><Coins size={11} />{compactNumber(usage.total_tokens)}/{compactNumber(usage.monthly_limit)}</span>}
+              {workspace.error && <span className="mr-2 max-w-48 truncate text-[11px] text-red-300">{workspace.error}</span>}
+              <button onClick={() => setActivePanel('code')} className={`top-action ${activePanel === 'code' ? 'bg-white/5 text-white' : ''}`}><Code2 size={13} /> 代码</button>
+              <button onClick={() => setActivePanel('preview')} className={`top-action ${activePanel === 'preview' ? 'bg-white/5 text-white' : ''}`}><Eye size={13} /> 页面</button>
+              <button onClick={toggleTerminal} className={`top-action ${terminalOpen && activePanel === 'code' ? 'text-white' : ''}`}><PanelBottom size={13} /> 终端</button>
+              <button onClick={() => void workspace.save()} disabled={!workspace.dirty} className="top-action disabled:opacity-30"><Save size={13} /> 保存</button>
               {repairing ? (
-                <button onClick={() => void cancelRepair()} disabled={!repairJob || repairJob.status === 'cancelling'} className="top-action text-amber-300 disabled:opacity-30" title="Cancel the active repair and isolated sandbox"><Square size={12} fill="currentColor" /> {repairJob?.status === 'cancelling' ? 'Cancelling' : 'Cancel'}</button>
+                <button onClick={() => void cancelRepair()} disabled={!repairJob || repairJob.status === 'cancelling'} className="top-action text-amber-300 disabled:opacity-30" title="取消正在进行的修复与隔离沙箱"><Square size={12} fill="currentColor" /> {repairJob?.status === 'cancelling' ? '正在取消' : '取消'}</button>
               ) : (
-                <button onClick={() => void verifyAndRepair()} disabled={!project || workspace.hostedDemo || workspace.dirty} className="top-action disabled:opacity-30" title={workspace.dirty ? 'Save changes before verification' : 'Run an isolated syntax check and let the Agent repair failures'}><ShieldCheck size={13} /> Verify</button>
+                <button onClick={() => void verifyAndRepair()} disabled={!project || workspace.hostedDemo || workspace.dirty} className="top-action disabled:opacity-30" title={workspace.dirty ? '请先保存改动再验证' : '在隔离沙箱中做语法检查，失败时由 Agent 修复'}><ShieldCheck size={13} /> 验证</button>
               )}
-              <button onClick={() => void deploy()} disabled={deploying || !project || workspace.hostedDemo} className="top-action disabled:opacity-50" title={workspace.hostedDemo ? 'Connect the API backend to enable deployments' : deployment?.url ?? 'Publish immutable static deployment'}>{deploying ? <LoaderCircle size={13} className="animate-spin" /> : <CloudUpload size={13} />} Deploy</button>
-              <button onClick={() => setActivePanel('preview')} className="ml-1 flex items-center gap-1.5 rounded-lg bg-acid px-3 py-1.5 text-xs font-bold text-[#132008]"><Play size={12} fill="currentColor" /> Run</button>
+              <button onClick={() => void deploy()} disabled={deploying || !project || workspace.hostedDemo} className="top-action disabled:opacity-50" title={workspace.hostedDemo ? '连接后端 API 后才能发布' : deployment?.url ?? '发布不可变静态产物'}>{deploying ? <LoaderCircle size={13} className="animate-spin" /> : <CloudUpload size={13} />} 发布</button>
+              <button onClick={() => setActivePanel('preview')} className="ml-1 flex items-center gap-1.5 rounded-lg bg-acid px-3 py-1.5 text-xs font-bold text-[#132008]"><Play size={12} fill="currentColor" /> 运行</button>
             </div>
           </header>
 
@@ -381,9 +383,9 @@ export default function App() {
               <section className="workspace-panel-enter relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-line bg-[#0b0e13]">
                 <header className="flex h-11 shrink-0 items-center border-b border-line bg-panel px-3">
                   {activePanel === 'code' ? <Code2 size={14} className="mr-2 text-violet" /> : <Eye size={14} className="mr-2 text-violet" />}
-                  <span className="text-sm font-semibold text-slate-300">{activePanel === 'code' ? 'Code workspace' : 'Page preview'}</span>
+                  <span className="text-sm font-semibold text-slate-300">{activePanel === 'code' ? '代码工作区' : '页面预览'}</span>
                   <span className="ml-3 truncate font-mono text-[11px] text-slate-600">{activePanel === 'code' ? workspace.selectedPath : `preview.atoms.local · v${project?.version ?? 0}`}</span>
-                  <button onClick={() => setActivePanel(null)} className="ml-auto grid size-7 place-items-center rounded-md text-slate-500 hover:bg-white/5 hover:text-slate-200" aria-label="Close workspace panel"><X size={14} /></button>
+                  <button onClick={() => setActivePanel(null)} className="ml-auto grid size-7 place-items-center rounded-md text-slate-500 hover:bg-white/5 hover:text-slate-200" aria-label={`关闭${activePanel === 'code' ? '代码工作区' : '页面预览'}面板`}><X size={14} /></button>
                 </header>
 
                 <div className="relative min-h-0 flex-1 overflow-hidden">
@@ -392,9 +394,9 @@ export default function App() {
                   {project && activePanel === 'code' && (
                     <div className="grid h-full min-h-0 grid-cols-[220px_minmax(0,1fr)]">
                       <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden border-r border-line bg-[#0b0e13]">
-                        <div className="flex h-10 shrink-0 items-center px-3 text-[11px] font-semibold uppercase tracking-[.14em] text-slate-500">Explorer <span className="ml-auto font-mono normal-case tracking-normal">{project.files.length}</span></div>
+                        <div className="flex h-10 shrink-0 items-center px-3 text-[11px] font-semibold uppercase tracking-[.14em] text-slate-500">文件 <span className="ml-auto font-mono normal-case tracking-normal">{project.files.length}</span></div>
                         <div className="min-h-0 flex-1 overflow-y-auto px-1"><FileTree files={project.files} selected={workspace.selectedPath} onSelect={workspace.selectFile} /></div>
-                        <div className="border-t border-line p-3 text-[11px] text-slate-600">Conversation VFS · v{project.version}</div>
+                        <div className="border-t border-line p-3 text-[11px] text-slate-600">对话工作区 · v{project.version}</div>
                       </aside>
 
                       <div className={`grid min-h-0 min-w-0 ${terminalOpen ? 'grid-rows-[minmax(0,1fr)_150px]' : 'grid-rows-1'}`}>
@@ -414,6 +416,7 @@ export default function App() {
           </div>
         </div>
       </div>
+      <Toasts toasts={toasts} onDismiss={dismiss} />
     </main>
   )
 }

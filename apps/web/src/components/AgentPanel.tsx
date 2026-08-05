@@ -1,8 +1,7 @@
 import {
-  ArrowUp,
   AlertCircle,
+  ArrowUp,
   Bot,
-  Check,
   CheckCircle2,
   ChevronRight,
   Circle,
@@ -18,6 +17,7 @@ import { streamAgent, streamTeam } from '../lib/api'
 import { boundedConversationHistory, conversationContext, parseConversationFile } from '../lib/conversation'
 import type { AgentEvent, AgentRole, AgentTask, ConversationRecordMessage, Patch } from '../types'
 import { MarkdownContent } from './MarkdownContent'
+import { PatchReview } from './PatchReview'
 
 type Message = {
   id: string
@@ -280,11 +280,11 @@ export function AgentPanel({
         turnId,
         role: 'assistant',
         kind: 'message',
-        content: `代码补丁已自动应用，VFS 已创建版本 ${patch.base_version + 1} 快照。`,
+        content: `代码补丁已应用，VFS 已创建版本 ${patch.base_version + 1} 快照。`,
         agentRole: 'team_leader',
       }])
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : 'Unable to apply patch'
+      const message = cause instanceof Error ? cause.message : '无法应用补丁'
       setApplyError(message)
       setPendingPatch(patch)
       const turnId = activeTurn.current ?? id()
@@ -293,7 +293,7 @@ export function AgentPanel({
         turnId,
         role: 'assistant',
         kind: 'message',
-        content: `自动应用代码失败：${message}。项目文件没有改变，可以在补丁卡片中重试。`,
+        content: `应用代码补丁失败：${message}。项目文件没有改变，可以在补丁卡片中重试。`,
         agentRole: 'team_leader',
       }])
     } finally {
@@ -302,10 +302,28 @@ export function AgentPanel({
     }
   }
 
+  const discardPatch = () => {
+    const patch = pendingPatchRef.current
+    pendingPatchRef.current = null
+    setPendingPatch(null)
+    setApplyError(null)
+    if (!patch) return
+    // Record the decision in the transcript so the history explains why nothing changed.
+    const turnId = activeTurn.current ?? id()
+    setMessages((current) => [...current, {
+      id: id(),
+      turnId,
+      role: 'assistant',
+      kind: 'message',
+      content: `已丢弃这次补丁（${patch.operations.length} 个文件），项目文件没有改变。`,
+      agentRole: 'team_leader',
+    }])
+  }
+
   const handleTeamEvent = (incoming: AgentEvent) => {
     const turnId = activeTurn.current
     if (incoming.event === 'team.started') {
-      setActivity({ label: 'Team Leader is analyzing the request and selecting specialists…', role: 'team_leader' })
+      setActivity({ label: '正在分析需求并选择专家…', role: 'team_leader' })
     }
     if (incoming.event === 'task.created') {
       const task = incoming.data as unknown as AgentTask
@@ -328,7 +346,7 @@ export function AgentPanel({
     }
     if (incoming.event === 'agent.started') {
       const role = incoming.data.role as AgentRole
-      setActivity({ label: `${roleMeta[role].name} is responding…`, role })
+      setActivity({ label: '正在响应…', role })
     }
     if (incoming.event === 'team.answer' && turnId) {
       setActivity(null)
@@ -346,19 +364,16 @@ export function AgentPanel({
       pendingPatchRef.current = patch
       setPendingPatch(patch)
     }
-    if (incoming.event === 'team.done' && pendingPatchRef.current) {
-      void applyPatch(pendingPatchRef.current)
-    }
     if (incoming.event === 'team.error' && turnId) {
       setActivity(null)
-      setMessages((current) => [...current, { id: id(), turnId, role: 'assistant', kind: 'message', content: `Team error: ${incoming.data.message}`, agentRole: 'team_leader' }])
+      setMessages((current) => [...current, { id: id(), turnId, role: 'assistant', kind: 'message', content: `团队运行失败：${incoming.data.message}`, agentRole: 'team_leader' }])
     }
   }
 
   const handleSingleEvent = (incoming: AgentEvent) => {
     const turnId = activeTurn.current
     if (incoming.event === 'message.delta') {
-      setActivity({ label: 'Engineer is responding…', role: 'engineer' })
+      setActivity({ label: '正在响应…', role: 'engineer' })
       appendDelta(`single-${turnId}`, 'engineer', String(incoming.data.delta ?? ''), 'message')
     }
     if (incoming.event === 'patch.proposed') {
@@ -366,12 +381,9 @@ export function AgentPanel({
       pendingPatchRef.current = patch
       setPendingPatch(patch)
     }
-    if (incoming.event === 'stream.done' && pendingPatchRef.current) {
-      void applyPatch(pendingPatchRef.current)
-    }
     if (incoming.event === 'stream.error' && turnId) {
       setActivity(null)
-      setMessages((current) => [...current, { id: id(), turnId, role: 'assistant', kind: 'message', content: `Agent error: ${incoming.data.message}`, agentRole: 'engineer' }])
+      setMessages((current) => [...current, { id: id(), turnId, role: 'assistant', kind: 'message', content: `Agent 运行失败：${incoming.data.message}`, agentRole: 'engineer' }])
     }
   }
 
@@ -382,8 +394,9 @@ export function AgentPanel({
     setPrompt('')
     setTasks([])
     setTaskRuns((current) => ({ ...current, [turnId]: [] }))
-    setPendingPatch(null)
-    pendingPatchRef.current = null
+    // Starting a new turn drops any patch still awaiting review; say so instead of
+    // letting it disappear silently.
+    discardPatch()
     setApplyError(null)
     setMessages((current) => [
       ...current,
@@ -392,7 +405,7 @@ export function AgentPanel({
     ])
     setStreaming(true)
     setActivity({
-      label: mode === 'team' ? 'Connecting to Team Leader…' : 'Connecting to Engineer…',
+      label: mode === 'team' ? '正在连接 Team Leader…' : '正在连接 Engineer…',
       role: mode === 'team' ? 'team_leader' : 'engineer',
     })
     const controller = new AbortController()
@@ -407,7 +420,7 @@ export function AgentPanel({
       else await streamAgent(projectId, value, history, handleSingleEvent, controller.signal)
     } catch (cause) {
       const aborted = cause instanceof DOMException && cause.name === 'AbortError'
-      setMessages((current) => [...current, { id: id(), turnId, role: 'assistant', kind: 'message', content: aborted ? 'Generation stopped.' : cause instanceof Error ? cause.message : 'Agent request failed', agentRole: 'team_leader' }])
+      setMessages((current) => [...current, { id: id(), turnId, role: 'assistant', kind: 'message', content: aborted ? '已终止生成。' : cause instanceof Error ? cause.message : 'Agent 请求失败', agentRole: 'team_leader' }])
     } finally {
       if (activeController.current === controller) {
         activeController.current = null
@@ -438,7 +451,7 @@ export function AgentPanel({
 
   const stop = () => activeController.current?.abort()
 
-  const retryApply = () => {
+  const applyPendingPatch = () => {
     if (pendingPatch) void applyPatch(pendingPatch)
   }
 
@@ -446,7 +459,7 @@ export function AgentPanel({
     if (!file) return
     setImportError(null)
     try {
-      if (file.size > 2_000_000) throw new Error('Conversation file must be smaller than 2 MB')
+      if (file.size > 2_000_000) throw new Error('对话文件需小于 2 MB')
       const parsed = parseConversationFile(file.name, await file.text())
       const turnId = `import-${id()}`
       setMessages((current) => [
@@ -462,7 +475,7 @@ export function AgentPanel({
       ])
       setImported({ name: file.name, context: conversationContext(parsed) })
     } catch (cause) {
-      setImportError(cause instanceof Error ? cause.message : 'Could not read conversation file')
+      setImportError(cause instanceof Error ? cause.message : '无法读取对话文件')
     } finally {
       if (fileInput.current) fileInput.current.value = ''
     }
@@ -475,7 +488,7 @@ export function AgentPanel({
       const running = streaming && activeTurn.current === message.turnId
       const runTasks = taskRuns[message.turnId] ?? []
       const completed = runTasks.filter((task) => task.status === 'completed').length
-      const steps: AgentTask[] = runTasks.length ? runTasks : [{ id: 'leader_plan', title: 'Route request', role: 'team_leader', dependencies: [], status: running ? 'running' : 'completed' }]
+      const steps: AgentTask[] = runTasks.length ? runTasks : [{ id: 'leader_plan', title: '路由请求', role: 'team_leader', dependencies: [], status: running ? 'running' : 'completed' }]
       const total = runDuration(steps, now)
       return (
         <details key={`process-${message.turnId}`} className="group mr-2 rounded-xl border border-line/80 bg-black/15">
@@ -536,18 +549,18 @@ export function AgentPanel({
       <header className="border-b border-line px-4 py-3">
         <div className="flex items-center gap-2.5">
           <span className="grid size-8 place-items-center rounded-lg bg-violet/15 text-violet"><Bot size={17} /></span>
-          <div><div className="text-sm font-semibold">Agent Studio</div><div className="text-[11px] text-slate-500">Adaptive team conversation</div></div>
+          <div><div className="text-sm font-semibold">Agent 工作台</div><div className="text-[11px] text-slate-500">按需组队的多 Agent 协作</div></div>
           <div className="ml-auto flex rounded-lg bg-ink p-0.5 text-[11px]">
-            <button onClick={() => setMode('team')} className={`rounded-md px-2.5 py-1.5 ${mode === 'team' ? 'bg-white/[0.08] text-white' : 'text-slate-500'}`}><GitFork size={11} className="mr-1 inline" /> Team</button>
-            <button onClick={() => setMode('single')} className={`rounded-md px-2.5 py-1.5 ${mode === 'single' ? 'bg-white/[0.08] text-white' : 'text-slate-500'}`}><Bot size={11} className="mr-1 inline" /> Single</button>
+            <button onClick={() => setMode('team')} className={`rounded-md px-2.5 py-1.5 ${mode === 'team' ? 'bg-white/[0.08] text-white' : 'text-slate-500'}`}><GitFork size={11} className="mr-1 inline" /> 团队</button>
+            <button onClick={() => setMode('single')} className={`rounded-md px-2.5 py-1.5 ${mode === 'single' ? 'bg-white/[0.08] text-white' : 'text-slate-500'}`}><Bot size={11} className="mr-1 inline" /> 单 Agent</button>
           </div>
-          <button onClick={() => fileInput.current?.click()} className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-slate-200" title="Import a local conversation file" aria-label="Import conversation"><FileUp size={15} /></button>
+          <button onClick={() => fileInput.current?.click()} className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-slate-200" title="导入本地对话文件" aria-label="导入对话"><FileUp size={15} /></button>
           <input ref={fileInput} type="file" accept=".json,.jsonl,.md,.txt" className="hidden" onChange={(event) => void importConversation(event.target.files?.[0])} />
         </div>
         {imported && (
           <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-violet/20 bg-violet/[0.06] px-2.5 py-2 text-[11px] text-slate-400">
-            <FileUp size={12} className="text-violet" /><span className="min-w-0 flex-1 truncate">Using {imported.name} as conversation context</span>
-            <button onClick={() => setImported(null)} className="text-slate-500 hover:text-slate-200" aria-label="Remove imported conversation"><X size={12} /></button>
+            <FileUp size={12} className="text-violet" /><span className="min-w-0 flex-1 truncate">已把 {imported.name} 作为对话上下文</span>
+            <button onClick={() => setImported(null)} className="text-slate-500 hover:text-slate-200" aria-label="移除导入的对话"><X size={12} /></button>
           </div>
         )}
         {importError && <div className="mt-2 text-[11px] text-red-300">{importError}</div>}
@@ -557,14 +570,13 @@ export function AgentPanel({
         {messages.map(renderMessage)}
 
         {pendingPatch && (
-          <div className="rounded-2xl border border-acid/20 bg-acid/[0.04] p-4">
-            <div className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-acid">{applying ? <LoaderCircle size={15} className="animate-spin" /> : <Check size={15} />} {applying ? '正在自动应用代码…' : applyError ? '自动应用失败' : '代码补丁已生成'}</div>
-            <div className="mb-3 space-y-1.5 font-mono text-[11px] text-slate-400">
-              {pendingPatch.operations.map((operation, index) => <div key={`${operation.path}-${index}`}>{operation.type.toUpperCase()} · {operation.path}</div>)}
-            </div>
-            {applyError && <div className="mb-3 rounded-lg bg-red-400/10 px-3 py-2 text-xs text-red-300">{applyError}</div>}
-            {applyError && <button onClick={retryApply} disabled={applying} className="flex w-full items-center justify-center gap-2 rounded-lg bg-acid px-3 py-2.5 text-sm font-bold text-[#142008] disabled:opacity-50">重试应用</button>}
-          </div>
+          <PatchReview
+            patch={pendingPatch}
+            applying={applying}
+            error={applyError}
+            onApply={applyPendingPatch}
+            onDiscard={discardPatch}
+          />
         )}
         {streaming && activity && (
           <div className="mr-2 flex items-center gap-2.5 rounded-xl border border-violet/20 bg-violet/[0.06] px-3.5 py-3 text-sm text-slate-300" role="status" aria-live="polite">
@@ -578,8 +590,8 @@ export function AgentPanel({
 
       <form onSubmit={submit} className="border-t border-line p-4">
         <div className="rounded-xl border border-line bg-ink p-2.5 focus-within:border-violet/60">
-          <textarea value={prompt} maxLength={17_000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return; event.preventDefault(); submitPrompt() }} rows={3} placeholder={mode === 'team' ? 'Describe the outcome; TL will route the work…' : 'Describe a focused code change…'} className="w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-slate-200 outline-none placeholder:text-slate-600" />
-          <div className="flex items-center justify-between px-1"><span className="text-[11px] text-slate-600">Enter to send · Shift+Enter for newline</span><button type="button" onClick={() => streaming ? stop() : submitPrompt()} disabled={applying || (!streaming && !prompt.trim())} className="grid size-8 place-items-center rounded-lg bg-violet text-white disabled:opacity-30" aria-label={streaming ? 'Stop generation' : 'Send prompt'} title={streaming ? 'Stop generation' : undefined}>{streaming ? <Square size={13} fill="currentColor" /> : <ArrowUp size={16} />}</button></div>
+          <textarea value={prompt} maxLength={17_000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return; event.preventDefault(); submitPrompt() }} rows={3} placeholder={mode === 'team' ? '描述你想要的结果，Team Leader 会分配给合适的专家…' : '描述一个明确的代码改动…'} className="w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-slate-200 outline-none placeholder:text-slate-600" />
+          <div className="flex items-center justify-between px-1"><span className="text-[11px] text-slate-600">Enter 发送 · Shift+Enter 换行</span><button type="button" onClick={() => streaming ? stop() : submitPrompt()} disabled={applying || (!streaming && !prompt.trim())} className="grid size-8 place-items-center rounded-lg bg-violet text-white disabled:opacity-30" aria-label={streaming ? '终止生成' : '发送'} title={streaming ? '终止生成' : undefined}>{streaming ? <Square size={13} fill="currentColor" /> : <ArrowUp size={16} />}</button></div>
         </div>
       </form>
     </aside>
