@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { roleMeta, type AgentOverview, type AgentStatus } from '../agentMeta'
+import { CopyButton } from './CopyButton'
 import { streamAgent, streamTeam } from '../lib/api'
 import { boundedConversationHistory, conversationContext, parseConversationFile } from '../lib/conversation'
 import type { AgentEvent, AgentRole, AgentTask, ConversationRecordMessage, Patch } from '../types'
@@ -495,7 +496,7 @@ export function AgentPanel({
           <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-[12px] font-medium text-slate-400 hover:text-slate-200">
             {running ? <LoaderCircle size={14} className="animate-spin text-violet" /> : <CheckCircle2 size={14} className="text-acid" />}
             <span>{running ? `正在处理 · ${completed}/${steps.length} 步` : `已处理 ${steps.length} 步`}</span>
-            {total !== null && <span className="font-mono text-[11px] text-slate-500">共 {formatDuration(total)}</span>}
+            {total !== null && <span className="font-mono text-[11px] text-slate-400">共 {formatDuration(total)}</span>}
             <ChevronRight size={14} className="ml-auto transition-transform group-open:rotate-90" />
           </summary>
           <div className="border-t border-line/70 px-3 py-2.5">
@@ -510,8 +511,8 @@ export function AgentPanel({
                   <div className="min-w-0 flex-1 pt-0.5">
                     <div className="flex items-center gap-2">
                       <span className={`text-[11px] font-semibold ${meta.color}`}>{meta.name}</span>
-                      <StatusIcon size={12} className={task.status === 'completed' ? 'text-acid' : task.status === 'failed' ? 'text-red-300' : task.status === 'running' ? 'animate-pulse text-violet' : 'text-slate-600'} />
-                      {duration !== null && <span className="font-mono text-[10px] text-slate-500" title="思考时间">{formatDuration(duration)}</span>}
+                      <StatusIcon size={12} className={task.status === 'completed' ? 'text-acid' : task.status === 'failed' ? 'text-red-300' : task.status === 'running' ? 'animate-pulse text-violet' : 'text-slate-400'} />
+                      {duration !== null && <span className="font-mono text-[10px] text-slate-400" title="思考时间">{formatDuration(duration)}</span>}
                     </div>
                     <div className="mt-1 text-[13px] leading-5 text-slate-400">{taskLabels[task.id] ?? task.title}</div>
                   </div>
@@ -534,7 +535,8 @@ export function AgentPanel({
         <div className="min-w-0 flex-1">
           <div className="mb-1.5 flex items-center gap-2">
             <span className={`text-[12px] font-semibold ${agentMeta.color}`}>{agentMeta.name}</span>
-            {message.imported && <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-500">imported</span>}
+            {message.imported && <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-400">imported</span>}
+            {message.content.trim() && <CopyButton value={message.content} className="ml-auto" />}
           </div>
           <div className="rounded-2xl rounded-tl-md border border-line/70 bg-white/[0.025] p-3.5">
             <MarkdownContent value={message.content} />
@@ -549,18 +551,18 @@ export function AgentPanel({
       <header className="border-b border-line px-4 py-3">
         <div className="flex items-center gap-2.5">
           <span className="grid size-8 place-items-center rounded-lg bg-violet/15 text-violet"><Bot size={17} /></span>
-          <div><div className="text-sm font-semibold">Agent 工作台</div><div className="text-[11px] text-slate-500">按需组队的多 Agent 协作</div></div>
+          <div><div className="text-sm font-semibold">Agent 工作台</div><div className="text-[11px] text-slate-400">按需组队的多 Agent 协作</div></div>
           <div className="ml-auto flex rounded-lg bg-ink p-0.5 text-[11px]">
-            <button onClick={() => setMode('team')} className={`rounded-md px-2.5 py-1.5 ${mode === 'team' ? 'bg-white/[0.08] text-white' : 'text-slate-500'}`}><GitFork size={11} className="mr-1 inline" /> 团队</button>
-            <button onClick={() => setMode('single')} className={`rounded-md px-2.5 py-1.5 ${mode === 'single' ? 'bg-white/[0.08] text-white' : 'text-slate-500'}`}><Bot size={11} className="mr-1 inline" /> 单 Agent</button>
+            <button onClick={() => setMode('team')} className={`rounded-md px-2.5 py-1.5 ${mode === 'team' ? 'bg-white/[0.08] text-white' : 'text-slate-400'}`}><GitFork size={11} className="mr-1 inline" /> 团队</button>
+            <button onClick={() => setMode('single')} className={`rounded-md px-2.5 py-1.5 ${mode === 'single' ? 'bg-white/[0.08] text-white' : 'text-slate-400'}`}><Bot size={11} className="mr-1 inline" /> 单 Agent</button>
           </div>
-          <button onClick={() => fileInput.current?.click()} className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-slate-200" title="导入本地对话文件" aria-label="导入对话"><FileUp size={15} /></button>
+          <button onClick={() => fileInput.current?.click()} className="grid size-8 place-items-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-slate-200" title="导入本地对话文件" aria-label="导入对话"><FileUp size={15} /></button>
           <input ref={fileInput} type="file" accept=".json,.jsonl,.md,.txt" className="hidden" onChange={(event) => void importConversation(event.target.files?.[0])} />
         </div>
         {imported && (
           <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-violet/20 bg-violet/[0.06] px-2.5 py-2 text-[11px] text-slate-400">
             <FileUp size={12} className="text-violet" /><span className="min-w-0 flex-1 truncate">已把 {imported.name} 作为对话上下文</span>
-            <button onClick={() => setImported(null)} className="text-slate-500 hover:text-slate-200" aria-label="移除导入的对话"><X size={12} /></button>
+            <button onClick={() => setImported(null)} className="text-slate-400 hover:text-slate-200" aria-label="移除导入的对话"><X size={12} /></button>
           </div>
         )}
         {importError && <div className="mt-2 text-[11px] text-red-300">{importError}</div>}
@@ -590,8 +592,8 @@ export function AgentPanel({
 
       <form onSubmit={submit} className="border-t border-line p-4">
         <div className="rounded-xl border border-line bg-ink p-2.5 focus-within:border-violet/60">
-          <textarea value={prompt} maxLength={17_000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return; event.preventDefault(); submitPrompt() }} rows={3} placeholder={mode === 'team' ? '描述你想要的结果，Team Leader 会分配给合适的专家…' : '描述一个明确的代码改动…'} className="w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-slate-200 outline-none placeholder:text-slate-600" />
-          <div className="flex items-center justify-between px-1"><span className="text-[11px] text-slate-600">Enter 发送 · Shift+Enter 换行</span><button type="button" onClick={() => streaming ? stop() : submitPrompt()} disabled={applying || (!streaming && !prompt.trim())} className="grid size-8 place-items-center rounded-lg bg-violet text-white disabled:opacity-30" aria-label={streaming ? '终止生成' : '发送'} title={streaming ? '终止生成' : undefined}>{streaming ? <Square size={13} fill="currentColor" /> : <ArrowUp size={16} />}</button></div>
+          <textarea value={prompt} maxLength={17_000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return; event.preventDefault(); submitPrompt() }} rows={3} placeholder={mode === 'team' ? '描述你想要的结果，Team Leader 会分配给合适的专家…' : '描述一个明确的代码改动…'} className="w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-slate-200 outline-none placeholder:text-slate-400" />
+          <div className="flex items-center justify-between px-1"><span className="text-[11px] text-slate-400">Enter 发送 · Shift+Enter 换行</span><button type="button" onClick={() => streaming ? stop() : submitPrompt()} disabled={applying || (!streaming && !prompt.trim())} className="grid size-8 place-items-center rounded-lg bg-violet text-white disabled:opacity-30" aria-label={streaming ? '终止生成' : '发送'} title={streaming ? '终止生成' : undefined}>{streaming ? <Square size={13} fill="currentColor" /> : <ArrowUp size={16} />}</button></div>
         </div>
       </form>
     </aside>

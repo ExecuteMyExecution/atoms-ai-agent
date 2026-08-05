@@ -1,4 +1,5 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, type ReactElement, type ReactNode } from 'react'
+import { CopyButton } from './CopyButton'
 
 const inlinePattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)]+\))/g
 
@@ -18,7 +19,7 @@ function inline(value: string): ReactNode[] {
   })
 }
 
-function textBlock(block: string, index: number): ReactNode {
+function textBlock(block: string, index: number): ReactElement {
   const lines = block.split('\n')
   const heading = /^(#{1,3})\s+(.+)$/.exec(lines[0])
   if (heading && lines.length === 1) {
@@ -48,7 +49,10 @@ export function MarkdownContent({ value }: { value: string }) {
           if (!match) return []
           return [
             <div key={segmentIndex} className="overflow-hidden rounded-lg border border-line bg-[#090b10]">
-              {match[1] && <div className="border-b border-line px-3 py-1.5 font-mono text-[11px] text-slate-500">{match[1]}</div>}
+              <div className="flex items-center gap-2 border-b border-line px-3 py-1 font-mono text-[11px] text-slate-400">
+                <span className="min-w-0 flex-1 truncate">{match[1] || 'code'}</span>
+                <CopyButton value={match[2]} label="复制代码" />
+              </div>
               <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-5 text-slate-300"><code>{match[2]}</code></pre>
             </div>,
           ]

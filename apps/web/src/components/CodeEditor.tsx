@@ -9,7 +9,7 @@ const MonacoEditor = lazy(() =>
 export function CodeEditor(props: { path: string; value: string; onChange: (value: string) => void }) {
   return (
     <Suspense
-      fallback={<div className="grid h-full place-items-center text-xs text-slate-500">正在加载编辑器…</div>}
+      fallback={<div className="grid h-full place-items-center text-xs text-slate-400">正在加载编辑器…</div>}
     >
       <MonacoEditor {...props} />
     </Suspense>

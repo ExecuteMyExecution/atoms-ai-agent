@@ -1,4 +1,4 @@
-import type { AgentEvent, BuildRepairJob, ConversationMessage, ConversationRecord, ConversationRecordMessage, Deployment, Patch, Project, ProjectSummary, UsageSummary } from '../types'
+import type { AgentEvent, BuildRepairJob, ConversationMessage, ConversationRecord, ConversationRecordMessage, Deployment, Patch, Project, ProjectSummary, Snapshot, UsageSummary } from '../types'
 
 const API_URL = import.meta.env.VITE_API_URL ?? '/api/v1'
 
@@ -36,6 +36,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(patch),
     }),
+  listSnapshots: (id: string) => request<Snapshot[]>(`/projects/${id}/snapshots`),
   rollback: (id: string, snapshotId: string) =>
     request<Project>(`/projects/${id}/snapshots/${snapshotId}/rollback`, { method: 'POST' }),
   getUsage: () => request<UsageSummary>('/usage'),

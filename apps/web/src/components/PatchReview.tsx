@@ -22,7 +22,7 @@ function DiffLines({ text, sign }: { text: string; sign: '+' | '-' }) {
           <span className="mr-2 select-none opacity-50">{sign}</span>{line || ' '}
         </div>
       ))}
-      {hidden > 0 && <div className="mt-1 text-[10px] text-slate-500">… 还有 {hidden} 行未显示</div>}
+      {hidden > 0 && <div className="mt-1 text-[10px] text-slate-400">… 还有 {hidden} 行未显示</div>}
     </div>
   )
 }
@@ -66,7 +66,7 @@ export function PatchReview({
         {applying ? <LoaderCircle size={15} className="animate-spin" /> : <Check size={15} />}
         {applying ? '正在应用补丁…' : `代码补丁待确认 · ${patch.operations.length} 个文件`}
       </div>
-      <p className="mb-3 text-[11px] text-slate-500">
+      <p className="mb-3 text-[11px] text-slate-400">
         {applying ? '正在写入工作区' : '确认后才会写入工作区；应用后仍可通过快照回滚。'}
       </p>
 
@@ -80,7 +80,7 @@ export function PatchReview({
                 <Icon size={13} className={meta.tone} />
                 <span className={`font-semibold ${meta.tone}`}>{meta.label}</span>
                 <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-slate-400">{operation.path}</span>
-                <span className="shrink-0 text-[10px] text-slate-600 group-open:hidden">展开</span>
+                <span className="shrink-0 text-[10px] text-slate-400 group-open:hidden">展开</span>
               </summary>
               <div className="border-t border-line/70 p-2.5">
                 <OperationBody operation={operation} />

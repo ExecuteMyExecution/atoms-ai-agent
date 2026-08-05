@@ -7,14 +7,16 @@ import { CodeEditor } from './components/CodeEditor'
 import { ConversationSidebar } from './components/ConversationSidebar'
 import { FileTree } from './components/FileTree'
 import { Preview } from './components/Preview'
+import { SnapshotList } from './components/SnapshotList'
 import { TerminalPanel } from './components/TerminalPanel'
 import { Toasts } from './components/Toasts'
 import { useProject } from './state/useProject'
+import { useResizablePanel } from './state/useResizablePanel'
 import { useToasts } from './state/useToasts'
 import { api } from './lib/api'
 import { isRepairJobTerminal } from './lib/repair'
 import { nextMountedConversations } from './lib/panels'
-import type { AgentRole, BuildRepairJob, BuildRepairRun, ConversationRecord, ConversationRecordMessage, Deployment, Patch, UsageSummary } from './types'
+import type { AgentRole, BuildRepairJob, BuildRepairRun, ConversationRecord, ConversationRecordMessage, Deployment, Patch, PatchOperation, UsageSummary } from './types'
 
 type WorkspacePanel = 'code' | 'preview' | null
 
@@ -76,6 +78,14 @@ export default function App() {
 
   const workspace = useProject(workspaceProjectId)
   const { project } = workspace
+  const {
+    width: splitWidth,
+    containerRef: splitContainerRef,
+    onPointerDown: onSplitPointerDown,
+    onKeyDown: onSplitKeyDown,
+    min: splitMin,
+    max: splitMax,
+  } = useResizablePanel()
 
   const activePanel = activeConversationId ? panelByConversation[activeConversationId] ?? null : null
   const setActivePanel = (panel: WorkspacePanel) => {
@@ -243,6 +253,41 @@ export default function App() {
     await api.applyPatch(targetProjectId, patch)
   }
 
+  // File management reuses the versioned patch endpoint, so a rename is one atomic patch
+  // and every change still produces a snapshot that 版本历史 can roll back.
+  const applyFilePatch = async (message: string, operations: PatchOperation[]) => {
+    if (!project) return
+    try {
+      await workspace.applyPatch({ base_version: project.version, message, operations })
+      notify('success', `${message} 已完成`)
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : '文件操作失败')
+    }
+  }
+
+  const createFile = (path: string) => {
+    void applyFilePatch(`新建 ${path}`, [{ type: 'create', path, content: '' }]).then(() => workspace.selectFile(path))
+  }
+
+  const renameFile = (from: string, to: string) => {
+    const file = project?.files.find((item) => item.path === from)
+    if (!file) return
+    void applyFilePatch(`重命名 ${from} → ${to}`, [
+      { type: 'create', path: to, content: file.content },
+      { type: 'delete', path: from },
+    ]).then(() => {
+      if (workspace.selectedPath === from) workspace.selectFile(to)
+    })
+  }
+
+  const deleteFile = (path: string) => {
+    void applyFilePatch(`删除 ${path}`, [{ type: 'delete', path }]).then(() => {
+      if (workspace.selectedPath !== path) return
+      const next = project?.files.find((item) => item.path !== path)
+      if (next) workspace.selectFile(next.path)
+    })
+  }
+
   const deploy = async () => {
     if (!project) return
     setDeploying(true)
@@ -316,11 +361,11 @@ export default function App() {
             <button onClick={returnHome} className="mr-3 hidden shrink-0 items-center gap-2 max-md:flex" title="返回首页" aria-label="返回首页">
               <span className="grid size-7 place-items-center rounded-lg bg-acid text-ink"><Sparkles size={15} strokeWidth={2.5} /></span>
               <span className="text-sm font-bold tracking-tight">atoms</span>
-              <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">TEAM</span>
+              <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">TEAM</span>
               {workspace.hostedDemo && <span className="rounded bg-acid/10 px-1.5 py-0.5 font-mono text-[10px] text-acid" title="静态托管演示；配置 VITE_API_URL 可接入完整平台">HOSTED DEMO</span>}
             </button>
             <div className="hidden min-w-0 items-center gap-2 text-xs text-slate-400 xl:flex">
-              <Box size={13} className="shrink-0" /><span className="truncate text-slate-200">{project?.name ?? '正在打开工作区…'}</span><span className="text-slate-600">/</span><GitBranch size={12} /><span>main</span>
+              <Box size={13} className="shrink-0" /><span className="truncate text-slate-200">{project?.name ?? '正在打开工作区…'}</span><span className="text-slate-400">/</span><GitBranch size={12} /><span>main</span>
             </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -335,15 +380,15 @@ export default function App() {
                     </span>
                   )
                 })}
-                <span className="ml-1 px-1 font-mono text-[10px] text-slate-500">{agentOverview.totalTasks ? `${agentOverview.completedTasks}/${agentOverview.totalTasks}` : '未开始'}</span>
+                <span className="ml-1 px-1 font-mono text-[10px] text-slate-400">{agentOverview.totalTasks ? `${agentOverview.completedTasks}/${agentOverview.totalTasks}` : '未开始'}</span>
               </div>
 
-              {usage && <span title={`本月已用 ${usage.total_tokens} / ${usage.monthly_limit} tokens`} className="flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[10px] text-slate-500"><Coins size={11} />{compactNumber(usage.total_tokens)}/{compactNumber(usage.monthly_limit)}</span>}
+              {usage && <span title={`本月已用 ${usage.total_tokens} / ${usage.monthly_limit} tokens`} className="flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[10px] text-slate-400"><Coins size={11} />{compactNumber(usage.total_tokens)}/{compactNumber(usage.monthly_limit)}</span>}
               {workspace.error && <span className="mr-2 max-w-48 truncate text-[11px] text-red-300">{workspace.error}</span>}
-              <button onClick={() => setActivePanel('code')} className={`top-action ${activePanel === 'code' ? 'bg-white/5 text-white' : ''}`}><Code2 size={13} /> 代码</button>
-              <button onClick={() => setActivePanel('preview')} className={`top-action ${activePanel === 'preview' ? 'bg-white/5 text-white' : ''}`}><Eye size={13} /> 页面</button>
-              <button onClick={toggleTerminal} className={`top-action ${terminalOpen && activePanel === 'code' ? 'text-white' : ''}`}><PanelBottom size={13} /> 终端</button>
-              <button onClick={() => void workspace.save()} disabled={!workspace.dirty} className="top-action disabled:opacity-30"><Save size={13} /> 保存</button>
+              <button onClick={() => setActivePanel('code')} aria-pressed={activePanel === 'code'} className={`top-action ${activePanel === 'code' ? 'bg-white/5 text-white' : ''}`}><Code2 size={13} /> 代码</button>
+              <button onClick={() => setActivePanel('preview')} aria-pressed={activePanel === 'preview'} className={`top-action ${activePanel === 'preview' ? 'bg-white/5 text-white' : ''}`}><Eye size={13} /> 页面</button>
+              <button onClick={toggleTerminal} aria-pressed={terminalOpen && activePanel === 'code'} className={`top-action ${terminalOpen && activePanel === 'code' ? 'text-white' : ''}`}><PanelBottom size={13} /> 终端</button>
+              <button onClick={() => void workspace.save()} disabled={!workspace.dirty} className="top-action disabled:opacity-30" title={workspace.dirty ? '保存当前文件（⌘/Ctrl + S）' : '没有未保存的改动'}><Save size={13} /> 保存</button>
               {repairing ? (
                 <button onClick={() => void cancelRepair()} disabled={!repairJob || repairJob.status === 'cancelling'} className="top-action text-amber-300 disabled:opacity-30" title="取消正在进行的修复与隔离沙箱"><Square size={12} fill="currentColor" /> {repairJob?.status === 'cancelling' ? '正在取消' : '取消'}</button>
               ) : (
@@ -354,8 +399,11 @@ export default function App() {
             </div>
           </header>
 
-          <div className="relative z-0 flex min-h-0 flex-1 overflow-hidden">
-            <div className={`min-h-0 min-w-0 shrink-0 overflow-hidden transition-[width] duration-200 ${activePanel ? 'w-[42%] min-w-[360px]' : 'w-full max-w-[760px]'}`}>
+          <div ref={splitContainerRef} className="relative z-0 flex min-h-0 flex-1 overflow-hidden">
+            <div
+              className={`min-h-0 min-w-0 shrink-0 overflow-hidden ${activePanel ? 'min-w-[320px]' : 'w-full max-w-[760px] transition-[width] duration-200'}`}
+              style={activePanel ? { width: `${splitWidth}%` } : undefined}
+            >
               {openedConversationIds.map((conversationId) => {
                 const conversation = conversations.find((item) => item.id === conversationId)
                 if (!conversation) return null
@@ -380,23 +428,56 @@ export default function App() {
             </div>
 
             {activePanel && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="调整对话与工作区的宽度"
+                aria-valuenow={Math.round(splitWidth)}
+                aria-valuemin={splitMin}
+                aria-valuemax={splitMax}
+                tabIndex={0}
+                onPointerDown={onSplitPointerDown}
+                onKeyDown={onSplitKeyDown}
+                className="group relative w-1 shrink-0 cursor-col-resize bg-line hover:bg-violet/60"
+                title="拖动调整宽度，或用方向键微调"
+              >
+                <span className="absolute inset-y-0 -left-1 -right-1" />
+              </div>
+            )}
+
+            {activePanel && (
               <section className="workspace-panel-enter relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-line bg-[#0b0e13]">
                 <header className="flex h-11 shrink-0 items-center border-b border-line bg-panel px-3">
                   {activePanel === 'code' ? <Code2 size={14} className="mr-2 text-violet" /> : <Eye size={14} className="mr-2 text-violet" />}
                   <span className="text-sm font-semibold text-slate-300">{activePanel === 'code' ? '代码工作区' : '页面预览'}</span>
-                  <span className="ml-3 truncate font-mono text-[11px] text-slate-600">{activePanel === 'code' ? workspace.selectedPath : `preview.atoms.local · v${project?.version ?? 0}`}</span>
-                  <button onClick={() => setActivePanel(null)} className="ml-auto grid size-7 place-items-center rounded-md text-slate-500 hover:bg-white/5 hover:text-slate-200" aria-label={`关闭${activePanel === 'code' ? '代码工作区' : '页面预览'}面板`}><X size={14} /></button>
+                  <span className="ml-3 truncate font-mono text-[11px] text-slate-400">{activePanel === 'code' ? workspace.selectedPath : `preview.atoms.local · v${project?.version ?? 0}`}</span>
+                  <button onClick={() => setActivePanel(null)} className="ml-auto grid size-7 place-items-center rounded-md text-slate-400 hover:bg-white/5 hover:text-slate-200" aria-label={`关闭${activePanel === 'code' ? '代码工作区' : '页面预览'}面板`}><X size={14} /></button>
                 </header>
 
                 <div className="relative min-h-0 flex-1 overflow-hidden">
-                  {!project && <div className="grid h-full place-items-center text-sm text-slate-500">正在打开工作区…</div>}
+                  {!project && <div className="grid h-full place-items-center text-sm text-slate-400">正在打开工作区…</div>}
 
                   {project && activePanel === 'code' && (
                     <div className="grid h-full min-h-0 grid-cols-[220px_minmax(0,1fr)]">
                       <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden border-r border-line bg-[#0b0e13]">
-                        <div className="flex h-10 shrink-0 items-center px-3 text-[11px] font-semibold uppercase tracking-[.14em] text-slate-500">文件 <span className="ml-auto font-mono normal-case tracking-normal">{project.files.length}</span></div>
-                        <div className="min-h-0 flex-1 overflow-y-auto px-1"><FileTree files={project.files} selected={workspace.selectedPath} onSelect={workspace.selectFile} /></div>
-                        <div className="border-t border-line p-3 text-[11px] text-slate-600">对话工作区 · v{project.version}</div>
+                        <div className="flex h-10 shrink-0 items-center px-3 text-[11px] font-semibold uppercase tracking-[.14em] text-slate-400">文件 <span className="ml-auto font-mono normal-case tracking-normal">{project.files.length}</span></div>
+                        <div className="min-h-0 flex-1 overflow-y-auto px-1"><FileTree
+                            files={project.files}
+                            selected={workspace.selectedPath}
+                            onSelect={workspace.selectFile}
+                            onCreate={workspace.hostedDemo ? undefined : createFile}
+                            onRename={workspace.hostedDemo ? undefined : renameFile}
+                            onDelete={workspace.hostedDemo ? undefined : deleteFile}
+                          /></div>
+                        <SnapshotList
+                          projectId={project.id}
+                          currentVersion={project.version}
+                          onRestored={(version) => {
+                            void workspace.reload()
+                            notify('success', `已回滚，当前为 v${version}`)
+                          }}
+                          onError={(message) => notify('error', message)}
+                        />
                       </aside>
 
                       <div className={`grid min-h-0 min-w-0 ${terminalOpen ? 'grid-rows-[minmax(0,1fr)_150px]' : 'grid-rows-1'}`}>

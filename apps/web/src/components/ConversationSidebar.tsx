@@ -58,7 +58,7 @@ export function ConversationSidebar({
         <button onClick={onHome} className="grid h-14 w-full place-items-center hover:bg-white/[0.025]" title="返回首页" aria-label="返回首页">
           <span className="grid size-8 place-items-center rounded-xl bg-acid text-ink"><Sparkles size={17} strokeWidth={2.5} /></span>
         </button>
-        <button onClick={toggleCollapsed} className="grid size-9 place-items-center rounded-lg text-slate-500 hover:bg-white/[0.06] hover:text-slate-200" title="展开侧边栏" aria-label="展开侧边栏" aria-expanded={false}>
+        <button onClick={toggleCollapsed} className="grid size-9 place-items-center rounded-lg text-slate-400 hover:bg-white/[0.06] hover:text-slate-200" title="展开侧边栏" aria-label="展开侧边栏" aria-expanded={false}>
           <PanelLeftOpen size={16} />
         </button>
         <button onClick={onNew} className="mt-2 grid size-9 place-items-center rounded-lg text-acid hover:bg-white/[0.06]" title="新对话" aria-label="新对话">
@@ -75,7 +75,7 @@ export function ConversationSidebar({
           <span className="grid size-8 place-items-center rounded-xl bg-acid text-ink"><Sparkles size={17} strokeWidth={2.5} /></span>
           <span className="text-[15px] font-bold tracking-tight text-slate-100">atoms</span>
         </button>
-        <button onClick={toggleCollapsed} className="mr-2 grid size-8 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-white/[0.06] hover:text-slate-200" title="折叠侧边栏" aria-label="折叠侧边栏" aria-expanded>
+        <button onClick={toggleCollapsed} className="mr-2 grid size-8 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-white/[0.06] hover:text-slate-200" title="折叠侧边栏" aria-label="折叠侧边栏" aria-expanded>
           <PanelLeftClose size={16} />
         </button>
       </div>
@@ -86,10 +86,10 @@ export function ConversationSidebar({
         </button>
       </div>
 
-      <div className="px-4 pb-2 text-[11px] font-semibold uppercase tracking-[.14em] text-slate-600">历史聊天</div>
+      <div className="px-4 pb-2 text-[11px] font-semibold uppercase tracking-[.14em] text-slate-400">历史聊天</div>
       <div className="scrollbar-thin min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-4">
-        {loading && <div className="px-3 py-4 text-xs text-slate-600">正在加载记录…</div>}
-        {!loading && conversations.length === 0 && <div className="px-3 py-4 text-xs leading-5 text-slate-600">还没有历史聊天。开始一次对话后会保存在这里。</div>}
+        {loading && <div className="px-3 py-4 text-xs text-slate-400">正在加载记录…</div>}
+        {!loading && conversations.length === 0 && <div className="px-3 py-4 text-xs leading-5 text-slate-400">还没有历史聊天。开始一次对话后会保存在这里。</div>}
         {conversations.map((conversation) => {
           const active = conversation.id === activeConversationId
           const pending = conversation.id === pendingDeleteId
@@ -108,10 +108,10 @@ export function ConversationSidebar({
               >
                 {running
                   ? <LoaderCircle size={14} className="mt-0.5 shrink-0 animate-spin text-violet" aria-label="正在处理" />
-                  : <MessageSquare size={14} className={`mt-0.5 shrink-0 ${active ? 'text-violet' : 'text-slate-600 group-hover:text-violet'}`} />}
+                  : <MessageSquare size={14} className={`mt-0.5 shrink-0 ${active ? 'text-violet' : 'text-slate-400 group-hover:text-violet'}`} />}
                 <span className="min-w-0 flex-1">
                   <span className={`block truncate text-[13px] ${active ? 'text-slate-100' : 'text-slate-300'}`}>{conversation.title}</span>
-                  <span className="mt-1 flex items-center gap-1 text-[10px] text-slate-600"><Clock3 size={10} />{new Date(conversation.updated_at).toLocaleDateString('zh-CN')}</span>
+                  <span className="mt-1 flex items-center gap-1 text-[10px] text-slate-400"><Clock3 size={10} />{new Date(conversation.updated_at).toLocaleDateString('zh-CN')}</span>
                 </span>
               </button>
 
@@ -129,7 +129,7 @@ export function ConversationSidebar({
                     </button>
                     <button
                       onClick={() => setPendingDeleteId(null)}
-                      className="grid size-7 place-items-center rounded-md text-slate-500 hover:bg-white/[0.06] hover:text-slate-300"
+                      className="grid size-7 place-items-center rounded-md text-slate-400 hover:bg-white/[0.06] hover:text-slate-300"
                       title="取消"
                       aria-label="取消删除"
                     >
@@ -140,7 +140,7 @@ export function ConversationSidebar({
                   <button
                     onClick={() => setPendingDeleteId(conversation.id)}
                     disabled={deleting}
-                    className="grid size-7 place-items-center rounded-md text-slate-600 opacity-0 hover:bg-white/[0.06] hover:text-red-300 focus-visible:opacity-100 group-hover:opacity-100"
+                    className="grid size-7 place-items-center rounded-md text-slate-400 hover:bg-white/[0.06] hover:text-red-300"
                     title="删除对话"
                     aria-label={`删除对话「${conversation.title}」`}
                   >

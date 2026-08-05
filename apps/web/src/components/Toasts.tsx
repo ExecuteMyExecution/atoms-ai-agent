@@ -26,7 +26,7 @@ export function Toasts({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id:
             <p className="min-w-0 flex-1 text-[13px] leading-5 text-slate-300">{toast.message}</p>
             <button
               onClick={() => onDismiss(toast.id)}
-              className="grid size-6 shrink-0 place-items-center rounded-md text-slate-500 hover:bg-white/[0.06] hover:text-slate-200"
+              className="grid size-6 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-white/[0.06] hover:text-slate-200"
               aria-label="关闭提示"
             >
               <X size={13} />

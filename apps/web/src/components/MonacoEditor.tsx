@@ -39,7 +39,7 @@ export function MonacoEditor({ path, value, onChange }: { path: string; value: s
       value={value}
       theme="vs-dark"
       onChange={(next) => onChange(next ?? '')}
-      loading={<div className="grid h-full place-items-center text-xs text-slate-500">Loading editor…</div>}
+      loading={<div className="grid h-full place-items-center text-xs text-slate-400">Loading editor…</div>}
       options={{
         automaticLayout: true,
         minimap: { enabled: false },

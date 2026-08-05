@@ -20,7 +20,15 @@ export type ProjectSummary = {
   file_count: number
 }
 
+export type Snapshot = {
+  id: string
+  version: number
+  message: string
+  created_at: string
+}
+
 export type CreateOperation = { type: 'create'; path: string; content: string }
+
 export type ReplaceOperation = { type: 'replace'; path: string; old_text: string; new_text: string }
 export type DeleteOperation = { type: 'delete'; path: string; expected_sha256?: string }
 export type PatchOperation = CreateOperation | ReplaceOperation | DeleteOperation
