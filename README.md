@@ -133,7 +133,7 @@ pnpm --dir apps/web test
 pnpm --dir apps/web build
 ```
 
-后端测试覆盖 DAG 校验与路由、LangGraph 团队执行、Redis 降级、租户隔离、Token 配额、对话持久化、静态部署、Runner 策略、事务补丁、版本冲突、快照恢复、后台修复任务取消和 SSE 契约；前端测试覆盖 CSP 预览组装、最小增量替换计算、对话导入与上下文预算裁剪、终端控制字节清洗和修复任务轮询终止条件。
+后端测试覆盖 DAG 校验与路由、LangGraph 团队执行、Redis 降级、租户隔离、Token 配额、对话持久化与删除、静态部署、Runner 策略、事务补丁、版本冲突、快照恢复、后台修复任务取消和 SSE 契约；前端测试覆盖 CSP 预览组装、最小增量替换计算、对话导入与上下文预算裁剪、对话删除的 204 与错误分支、终端控制字节清洗和修复任务轮询终止条件。
 
 `pnpm build:site` 会在 `pnpm build:web` 之后调用 `scripts/build-site.mjs`，产出纯前端演示站点；该产物没有 FastAPI 后端，`/api/*` 统一返回 503。
 

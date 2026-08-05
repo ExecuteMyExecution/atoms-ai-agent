@@ -51,6 +51,7 @@ export default function App() {
   const [startingConversation, setStartingConversation] = useState(false)
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null)
   const [initialConversationPrompt, setInitialConversationPrompt] = useState<string | null>(null)
+  const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null)
   const conversationSaveTimer = useRef<number | null>(null)
 
   const refreshUsage = () => api.getUsage().then(setUsage).catch(() => undefined)
@@ -139,8 +140,38 @@ export default function App() {
     setActivePanel(null)
   }
 
+  const deleteConversation = async (conversation: ConversationRecord) => {
+    if (deletingConversationId) return
+    setDeletingConversationId(conversation.id)
+    setPlatformError(null)
+    // A debounced save for this conversation would 404 after the delete lands.
+    if (conversation.id === activeConversationId && conversationSaveTimer.current !== null) {
+      window.clearTimeout(conversationSaveTimer.current)
+      conversationSaveTimer.current = null
+    }
+    try {
+      await api.deleteConversation(conversation.id)
+      setConversations((current) => current.filter((item) => item.id !== conversation.id))
+      if (conversation.id === activeConversationId) returnHome()
+    } catch (error) {
+      setPlatformError(error instanceof Error ? error.message : '删除对话失败')
+    } finally {
+      setDeletingConversationId(null)
+    }
+  }
+
   if (!activeConversation) {
-    return <ChatHome conversations={conversations} loading={historyLoading} starting={startingConversation} onStart={startConversation} onOpen={openConversation} />
+    return (
+      <ChatHome
+        conversations={conversations}
+        loading={historyLoading}
+        starting={startingConversation}
+        deletingConversationId={deletingConversationId}
+        onStart={startConversation}
+        onOpen={openConversation}
+        onDelete={deleteConversation}
+      />
+    )
   }
 
   const deploy = async () => {
@@ -202,7 +233,7 @@ export default function App() {
 
   return (
     <main className="grid h-dvh min-h-0 grid-cols-[260px_minmax(0,1fr)] overflow-hidden bg-ink text-slate-100 max-md:grid-cols-1">
-      <ConversationSidebar conversations={conversations} loading={historyLoading} activeConversationId={activeConversation.id} onHome={returnHome} onNew={returnHome} onOpen={openConversation} />
+      <ConversationSidebar conversations={conversations} loading={historyLoading} activeConversationId={activeConversation.id} deletingConversationId={deletingConversationId} onHome={returnHome} onNew={returnHome} onOpen={openConversation} onDelete={deleteConversation} />
       <div className="relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden">
       <header className="flex h-12 shrink-0 items-center gap-2 overflow-hidden border-b border-line bg-[#0b0e13] px-3">
         <button onClick={returnHome} className="mr-3 hidden shrink-0 items-center gap-2 max-md:flex" title="返回首页" aria-label="返回首页">

@@ -1,21 +1,29 @@
-import { Clock3, MessageSquare, Plus, Sparkles } from 'lucide-react'
+import { Check, Clock3, MessageSquare, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import { useState } from 'react'
 import type { ConversationRecord } from '../types'
 
 export function ConversationSidebar({
   conversations,
   loading,
   activeConversationId,
+  deletingConversationId,
   onHome,
   onNew,
   onOpen,
+  onDelete,
 }: {
   conversations: ConversationRecord[]
   loading: boolean
   activeConversationId?: string | null
+  deletingConversationId?: string | null
   onHome: () => void
   onNew: () => void
   onOpen: (conversation: ConversationRecord) => void
+  onDelete: (conversation: ConversationRecord) => void
 }) {
+  // Deletion is irreversible, so the trash icon only arms the row; a second click confirms.
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
+
   return (
     <aside className="flex min-h-0 flex-col border-r border-line bg-[#0b0e13] max-md:hidden">
       <button onClick={onHome} className="flex h-14 w-full items-center gap-2.5 px-4 text-left hover:bg-white/[0.025]" title="返回首页" aria-label="返回首页">
@@ -35,19 +43,60 @@ export function ConversationSidebar({
         {!loading && conversations.length === 0 && <div className="px-3 py-4 text-xs leading-5 text-slate-600">还没有历史聊天。开始一次对话后会保存在这里。</div>}
         {conversations.map((conversation) => {
           const active = conversation.id === activeConversationId
+          const pending = conversation.id === pendingDeleteId
+          const deleting = conversation.id === deletingConversationId
           return (
-            <button
+            <div
               key={conversation.id}
-              onClick={() => onOpen(conversation)}
-              className={`group flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors ${active ? 'bg-violet/10' : 'hover:bg-white/[0.045]'}`}
-              aria-current={active ? 'page' : undefined}
+              className={`group flex items-start rounded-lg transition-colors ${active ? 'bg-violet/10' : 'hover:bg-white/[0.045]'} ${deleting ? 'opacity-40' : ''}`}
             >
-              <MessageSquare size={14} className={`mt-0.5 shrink-0 ${active ? 'text-violet' : 'text-slate-600 group-hover:text-violet'}`} />
-              <span className="min-w-0 flex-1">
-                <span className={`block truncate text-[13px] ${active ? 'text-slate-100' : 'text-slate-300'}`}>{conversation.title}</span>
-                <span className="mt-1 flex items-center gap-1 text-[10px] text-slate-600"><Clock3 size={10} />{new Date(conversation.updated_at).toLocaleDateString('zh-CN')}</span>
+              <button
+                onClick={() => { setPendingDeleteId(null); onOpen(conversation) }}
+                disabled={deleting}
+                className="flex min-w-0 flex-1 items-start gap-2.5 px-3 py-2.5 text-left"
+                aria-current={active ? 'page' : undefined}
+              >
+                <MessageSquare size={14} className={`mt-0.5 shrink-0 ${active ? 'text-violet' : 'text-slate-600 group-hover:text-violet'}`} />
+                <span className="min-w-0 flex-1">
+                  <span className={`block truncate text-[13px] ${active ? 'text-slate-100' : 'text-slate-300'}`}>{conversation.title}</span>
+                  <span className="mt-1 flex items-center gap-1 text-[10px] text-slate-600"><Clock3 size={10} />{new Date(conversation.updated_at).toLocaleDateString('zh-CN')}</span>
+                </span>
+              </button>
+
+              <span className="flex shrink-0 items-center gap-0.5 self-center pr-1.5">
+                {pending ? (
+                  <>
+                    <button
+                      onClick={() => { setPendingDeleteId(null); onDelete(conversation) }}
+                      disabled={deleting}
+                      className="grid size-7 place-items-center rounded-md text-red-300 hover:bg-red-400/15"
+                      title="确认删除"
+                      aria-label={`确认删除对话「${conversation.title}」`}
+                    >
+                      <Check size={14} />
+                    </button>
+                    <button
+                      onClick={() => setPendingDeleteId(null)}
+                      className="grid size-7 place-items-center rounded-md text-slate-500 hover:bg-white/[0.06] hover:text-slate-300"
+                      title="取消"
+                      aria-label="取消删除"
+                    >
+                      <X size={14} />
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={() => setPendingDeleteId(conversation.id)}
+                    disabled={deleting}
+                    className="grid size-7 place-items-center rounded-md text-slate-600 opacity-0 hover:bg-white/[0.06] hover:text-red-300 focus-visible:opacity-100 group-hover:opacity-100"
+                    title="删除对话"
+                    aria-label={`删除对话「${conversation.title}」`}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
               </span>
-            </button>
+            </div>
           )
         })}
       </div>

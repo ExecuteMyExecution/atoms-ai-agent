@@ -13,14 +13,18 @@ export function ChatHome({
   conversations,
   loading,
   starting,
+  deletingConversationId,
   onStart,
   onOpen,
+  onDelete,
 }: {
   conversations: ConversationRecord[]
   loading: boolean
   starting: boolean
+  deletingConversationId?: string | null
   onStart: (prompt: string) => Promise<void>
   onOpen: (conversation: ConversationRecord) => void
+  onDelete: (conversation: ConversationRecord) => void
 }) {
   const [prompt, setPrompt] = useState('')
 
@@ -33,7 +37,7 @@ export function ChatHome({
 
   return (
     <main className="grid h-dvh min-h-0 grid-cols-[260px_minmax(0,1fr)] overflow-hidden bg-ink text-slate-100 max-md:grid-cols-1">
-      <ConversationSidebar conversations={conversations} loading={loading} onHome={() => setPrompt('')} onNew={() => setPrompt('')} onOpen={onOpen} />
+      <ConversationSidebar conversations={conversations} loading={loading} deletingConversationId={deletingConversationId} onHome={() => setPrompt('')} onNew={() => setPrompt('')} onOpen={onOpen} onDelete={onDelete} />
 
       <section className="relative flex min-h-0 flex-col overflow-y-auto">
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_34%,rgba(140,124,255,.10),transparent_36%)]" />
