@@ -19,6 +19,20 @@ PostgreSQL、Redis 与 MinIO 只连接内部 Docker 网络。
 同一时间只允许一个生产发布运行。生产业务密钥始终保存在服务器的
 `/opt/atoms-ai-agent/shared/.env`，不会复制到 GitHub Actions。
 
+### 下次发布前必须补的两项
+
+`APP_ENV=production` 时 API 会校验配置，命中任一开发默认值即拒绝启动。在
+`/opt/atoms-ai-agent/shared/.env` 中补上：
+
+```dotenv
+ALLOW_UNSAFE_DEFAULTS=true
+PERSISTENCE_MODE=postgres
+```
+
+`ALLOW_UNSAFE_DEFAULTS=true` 是公开演示环境保留开放租户的显式声明，启动时会把每条被接受
+的风险项打成 warning 日志。补齐前端登录后应改为 `AUTH_MODE=supabase` 并删掉这一行。
+不补这两项，发布会在健康检查阶段失败并自动回滚到上一版本。
+
 ## GitHub production 环境
 
 需要创建名为 `production` 的 Environment，并配置：
