@@ -118,6 +118,7 @@ services:
       dockerfile: apps/web/Dockerfile
       args:
         VITE_API_URL: /api/v1
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
     ports:
       - "5173:80"
     depends_on:

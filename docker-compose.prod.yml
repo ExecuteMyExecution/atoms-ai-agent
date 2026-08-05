@@ -92,6 +92,7 @@ services:
       dockerfile: apps/web/Dockerfile
       args:
         VITE_API_URL: /api/v1
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
     restart: unless-stopped
     ports:
       - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:80"

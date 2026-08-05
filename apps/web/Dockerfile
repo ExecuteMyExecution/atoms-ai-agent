@@ -1,5 +1,10 @@
 FROM node:22-alpine AS build
 WORKDIR /workspace
+# Registry is overridable so builds behind a slow or blocked npmjs.org can use a mirror.
+# COREPACK_NPM_REGISTRY covers corepack fetching pnpm itself; npm_config_registry covers install.
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ENV COREPACK_NPM_REGISTRY=$NPM_REGISTRY
+ENV npm_config_registry=$NPM_REGISTRY
 RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY apps/web/package.json apps/web/package.json
