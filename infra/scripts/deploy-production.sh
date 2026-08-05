@@ -96,7 +96,23 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 
-[[ "$healthy" == true ]] || fail "application health check failed"
+if [[ "$healthy" != true ]]; then
+  # Service state is safe to print; container logs are not, because this repository is
+  # public and a traceback can carry the database DSN. Read them on the server instead.
+  printf 'Health check failed. Service state:\n' >&2
+  "${compose[@]}" ps >&2 || true
+  cat >&2 <<'HINT'
+Inspect the cause on the server:
+  docker compose --env-file /opt/atoms-ai-agent/shared/.env \
+    -f /opt/atoms-ai-agent/current/docker-compose.prod.yml logs --tail 50 api
+
+With APP_ENV=production the API refuses to start on development defaults. A public demo
+that keeps an open tenant must declare it in /opt/atoms-ai-agent/shared/.env:
+  ALLOW_UNSAFE_DEFAULTS=true
+  PERSISTENCE_MODE=postgres
+HINT
+  fail "application health check failed"
+fi
 
 rm -f -- "$archive"
 trap - ERR
