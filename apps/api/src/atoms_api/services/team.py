@@ -1,15 +1,16 @@
 import asyncio
 import json
 import logging
+import operator
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any, TypedDict
+from typing import Annotated, Any, TypedDict
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field, field_validator
 
-from atoms_api.core.errors import client_safe_message, error_code
+from atoms_api.core.errors import UpstreamTimeoutError, client_safe_message, error_code
 from atoms_api.domain.models import (
     AgentRole,
     AgentTaskResponse,
@@ -44,6 +45,9 @@ class TeamState(TypedDict, total=False):
     patch: dict[str, Any] | None
     selected_agents: list[str]
     conversation_history: list[dict[str, str]]
+    # Specialists can run in parallel, so failures need a reducer; a stalled specialist
+    # records itself here instead of aborting the whole run.
+    failures: Annotated[list[dict[str, Any]], operator.add]
 
 
 Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
@@ -251,17 +255,25 @@ class TeamOrchestrator:
             patch = final_state.get("patch")
             if patch:
                 await emit("patch.proposed", patch)
+            failures = list(final_state.get("failures") or [])
             answer, answer_role = self._final_answer(final_state, route)
+            if failures:
+                answer = f"{answer}\n\n{self._failure_summary(failures, user_request)}".strip()
             await emit(
                 "team.answer",
                 {"content": answer, "role": answer_role, "run_id": run_id},
             )
-            summary = await self._contexts.finish_run(run_id, "completed")
+            # A run with a failed stage stays "failed" even though it produced an answer,
+            # so the record does not read as a clean delivery.
+            summary = await self._contexts.finish_run(
+                run_id, "failed" if failures else "completed"
+            )
             await emit(
                 "team.done",
                 {
                     "run_id": run_id,
                     "has_patch": patch is not None,
+                    "failed_tasks": [failure["task_id"] for failure in failures],
                     "tasks": [task.model_dump(mode="json") for task in summary.tasks],
                 },
             )
@@ -576,59 +588,67 @@ class TeamOrchestrator:
 
         prompt, instructions = self._role_prompt(role, task_id, state)
         response = ""
-        async for delta in self._provider.stream(
-            prompt=prompt,
-            context={
-                "role": role,
-                "tenant_id": state["tenant_id"],
-                "project_id": state["project_id"],
-                "stage": task_id,
-                "version": state["version"],
-                "files": state["files"],
-                "conversation_history": state.get("conversation_history", []),
-                "latest_user_message": state["user_request"],
-                "instructions": instructions,
-            },
-        ):
-            response += delta
-            await emit(
-                "agent.message.delta",
-                {"role": role, "task_id": task_id, "delta": delta},
-            )
-
-        patch: PatchRequest | None = None
-        if role == AgentRole.ENGINEER:
-            patch = parse_patch_proposal(response)
-            if patch is None and self._requires_patch(state["user_request"]):
-                retry_prompt = (
-                    f"{prompt}\n\n"
-                    "Your previous response did not contain a valid atoms-patch block, so no files "
-                    "could be changed. Re-check the current files. If the requested outcome is not "
-                    "already present, return one valid minimal incremental atoms-patch now. If it is "
-                    "already present, cite exact file evidence and do not claim a new delivery."
+        try:
+            async for delta in self._provider.stream(
+                prompt=prompt,
+                context={
+                    "role": role,
+                    "tenant_id": state["tenant_id"],
+                    "project_id": state["project_id"],
+                    "stage": task_id,
+                    "version": state["version"],
+                    "files": state["files"],
+                    "conversation_history": state.get("conversation_history", []),
+                    "latest_user_message": state["user_request"],
+                    "instructions": instructions,
+                },
+            ):
+                response += delta
+                await emit(
+                    "agent.message.delta",
+                    {"role": role, "task_id": task_id, "delta": delta},
                 )
-                retry_response = ""
-                async for delta in self._provider.stream(
-                    prompt=retry_prompt,
-                    context={
-                        "role": role,
-                        "tenant_id": state["tenant_id"],
-                        "project_id": state["project_id"],
-                        "stage": "implementation_patch_retry",
-                        "version": state["version"],
-                        "files": state["files"],
-                        "conversation_history": state.get("conversation_history", []),
-                        "latest_user_message": state["user_request"],
-                        "instructions": instructions,
-                    },
-                ):
-                    retry_response += delta
-                    await emit(
-                        "agent.message.delta",
-                        {"role": role, "task_id": task_id, "delta": delta},
-                    )
-                response = f"{response}\n\n{retry_response}".strip()
+
+            patch: PatchRequest | None = None
+            if role == AgentRole.ENGINEER:
                 patch = parse_patch_proposal(response)
+                if patch is None and self._requires_patch(state["user_request"]):
+                    retry_prompt = (
+                        f"{prompt}\n\n"
+                        "Your previous response did not contain a valid atoms-patch block, so no files "
+                        "could be changed. Re-check the current files. If the requested outcome is not "
+                        "already present, return one valid minimal incremental atoms-patch now. If it is "
+                        "already present, cite exact file evidence and do not claim a new delivery."
+                    )
+                    retry_response = ""
+                    async for delta in self._provider.stream(
+                        prompt=retry_prompt,
+                        context={
+                            "role": role,
+                            "tenant_id": state["tenant_id"],
+                            "project_id": state["project_id"],
+                            "stage": "implementation_patch_retry",
+                            "version": state["version"],
+                            "files": state["files"],
+                            "conversation_history": state.get("conversation_history", []),
+                            "latest_user_message": state["user_request"],
+                            "instructions": instructions,
+                        },
+                    ):
+                        retry_response += delta
+                        await emit(
+                            "agent.message.delta",
+                            {"role": role, "task_id": task_id, "delta": delta},
+                        )
+                    response = f"{response}\n\n{retry_response}".strip()
+                    patch = parse_patch_proposal(response)
+        except UpstreamTimeoutError as error:
+            # One stalled specialist used to abort the graph and discard every earlier
+            # handoff. The stage is reported as failed and the run continues with what
+            # the other specialists already produced.
+            return await self._stage_failed(
+                run_id, task_id, role, output_key, state, emit, error, response
+            )
 
         visible_response = response.split("```atoms-patch")[0].strip()
         if role == AgentRole.ENGINEER and self._requires_patch(state["user_request"]):
@@ -678,9 +698,82 @@ class TeamOrchestrator:
             )
         return result
 
+    async def _stage_failed(
+        self,
+        run_id: str,
+        task_id: str,
+        role: AgentRole,
+        output_key: str,
+        state: TeamState,
+        emit: Emit,
+        error: Exception,
+        partial: str,
+    ) -> dict[str, Any]:
+        reason = client_safe_message(error)
+        logger.warning(
+            "specialist stage failed",
+            extra={
+                "run_id": run_id,
+                "task_id": task_id,
+                "role": role.value,
+                "project_id": state["project_id"],
+                "tenant_id": state["tenant_id"],
+                "reason": reason,
+                "partial_chars": len(partial),
+            },
+        )
+        note = self._stage_failure_note(role, reason, state["user_request"])
+        visible = partial.split("```atoms-patch")[0].strip()
+        message = await self._contexts.append_message(
+            run_id=run_id,
+            role=role,
+            task_id=task_id,
+            content=f"{visible}\n\n{note}".strip(),
+        )
+        await emit("agent.message", message.model_dump(mode="json"))
+        failed = await self._contexts.update_task(
+            run_id, task_id, TaskStatus.FAILED, result=note[:500]
+        )
+        await emit("task.status", failed.model_dump(mode="json"))
+        result: dict[str, Any] = {
+            output_key: visible,
+            "failures": [{"task_id": task_id, "role": role.value, "message": reason}],
+        }
+        if role == AgentRole.ENGINEER:
+            result["patch"] = None
+        return result
+
     @staticmethod
-    def _task_response(task: DAGTask) -> AgentTaskResponse:
-        return AgentTaskResponse(
+    def _role_name(role: AgentRole) -> str:
+        for item in ROLE_METADATA:
+            if item["id"] == role:
+                return str(item["name"])
+        return role.value
+
+    @classmethod
+    def _stage_failure_note(cls, role: AgentRole, reason: str, user_request: str) -> str:
+        name = cls._role_name(role)
+        if re.search(r"[\u3400-\u9fff]", user_request):
+            return (
+                f"{name} 阶段未完成：{reason}。这一步没有产出，项目文件没有被修改；"
+                "其他阶段的结果已保留，可以只重跑这一步。"
+            )
+        return (
+            f"The {name} stage did not finish: {reason}. It produced no result and no project "
+            "files were changed; the other stages are preserved, so only this step needs rerunning."
+        )
+
+    @classmethod
+    def _failure_summary(cls, failures: list[dict[str, Any]], user_request: str) -> str:
+        names = ", ".join(
+            cls._role_name(AgentRole(failure["role"])) for failure in failures
+        )
+        if re.search(r"[\u3400-\u9fff]", user_request):
+            return f"注意：本轮 {names} 未完成，上面的内容来自已完成的阶段。"
+        return f"Note: {names} did not finish this run; the content above comes from the stages that did."
+
+    @staticmethod
+    def _task_response(task: DAGTask) -> AgentTaskResponse:        return AgentTaskResponse(
             id=task.id,
             title=task.title,
             role=task.role,

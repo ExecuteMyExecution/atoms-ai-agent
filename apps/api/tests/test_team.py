@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from atoms_api.core.errors import UpstreamTimeoutError
 from atoms_api.domain.models import AgentRole, AgentTaskResponse, TaskStatus
 from atoms_api.services.event_bus import MemoryEventPublisher, ResilientEventPublisher
 from atoms_api.services.llm import DemoProvider
@@ -114,6 +115,68 @@ async def test_implementation_intent_forces_engineer_and_retries_missing_patch()
     assert '"role": "engineer"' in output
     assert "event: patch.proposed" in output
     assert "平台将自动应用" in output
+
+
+class StallingEngineerProvider:
+    """Every stage answers except the engineer, which times out with no output."""
+
+    async def stream(self, *, prompt: str, context: dict[str, object]):
+        del prompt
+        stage = context.get("stage")
+        role = context.get("role")
+        if stage == "team_route":
+            response = (
+                "```atoms-route\n"
+                '{"summary":"先出界面方案再实现","reason":"需要 UI 与实现",'
+                '"agents":["ui_designer","engineer"]}\n'
+                "```"
+            )
+        elif role == "engineer":
+            raise UpstreamTimeoutError("The model provider sent no output for 180s")
+        else:
+            response = "界面方案已完成。"
+        for start in range(0, len(response), 32):
+            yield response[start : start + 32]
+
+
+@pytest.mark.asyncio
+async def test_stalled_specialist_keeps_the_other_stages() -> None:
+    vfs = InMemoryVFS()
+    project = await vfs.create_project("Timeout test")
+    contexts = SharedContextStore()
+    orchestrator = TeamOrchestrator(
+        vfs=vfs,
+        provider=StallingEngineerProvider(),
+        context_store=contexts,
+        publisher=MemoryEventPublisher(),
+    )
+
+    output = "".join(
+        [chunk async for chunk in orchestrator.stream_run(project.id, "实现这个页面")]
+    )
+
+    # The run still answers with the UI stage's work instead of collapsing into team.error.
+    assert "event: team.error" not in output
+    assert "event: team.answer" in output
+    assert "界面方案已完成" in output
+    assert "event: patch.proposed" not in output
+
+    started_frame = next(
+        frame for frame in output.split("\n\n") if frame.startswith("event: team.started")
+    )
+    run_id = json.loads(started_frame.splitlines()[1].removeprefix("data: "))["run_id"]
+    run = await contexts.get_run(run_id)
+    assert run.status == "failed"
+    statuses = {task.id: task.status for task in run.tasks}
+    assert statuses["implementation"] == "failed"
+    assert statuses["ui_design"] == "completed"
+
+    done_frame = next(
+        frame for frame in output.split("\n\n") if frame.startswith("event: team.done")
+    )
+    assert json.loads(done_frame.splitlines()[1].removeprefix("data: "))["failed_tasks"] == [
+        "implementation"
+    ]
 
 
 class FailingPublisher:

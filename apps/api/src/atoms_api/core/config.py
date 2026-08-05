@@ -24,9 +24,13 @@ class Settings(BaseSettings):
     deepseek_api_key: str | None = None
     deepseek_model: str = "deepseek-v4-pro"
     deepseek_base_url: str = "https://api.deepseek.com"
-    # An interactive stream must fail fast; the SDK default of 600s reads as a hang.
-    llm_request_timeout: float = 60.0
-    llm_first_token_timeout: float = 60.0
+    # A reasoning-capable model can spend minutes on the implementation prompt before it
+    # emits a single token, so the first-token budget is generous while the idle budget
+    # stays short: once text is flowing, a 45s gap really is a hang. The SDK request
+    # timeout must exceed the first-token budget, otherwise httpx aborts the stream first
+    # and the timeout above never gets a chance to report which stage stalled.
+    llm_request_timeout: float = 300.0
+    llm_first_token_timeout: float = 180.0
     llm_stream_idle_timeout: float = 45.0
     llm_max_retries: int = 2
     redis_url: str = "redis://localhost:6379/0"
