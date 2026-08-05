@@ -15,6 +15,7 @@ import { useResizablePanel } from './state/useResizablePanel'
 import { useToasts } from './state/useToasts'
 import { api } from './lib/api'
 import { isRepairJobTerminal } from './lib/repair'
+import { resolveEntry } from './lib/preview'
 import { nextMountedConversations } from './lib/panels'
 import type { AgentRole, BuildRepairJob, BuildRepairRun, ConversationRecord, ConversationRecordMessage, Deployment, Patch, PatchOperation, UsageSummary } from './types'
 
@@ -213,6 +214,9 @@ export default function App() {
     setInitialConversationPrompt(null)
     setActiveConversationId(conversation.id)
     mountConversation(conversation.id)
+    // Drop the previous conversation's workspace before the new binding resolves,
+    // otherwise its files stay on screen under the newly opened conversation.
+    if (conversation.project_id !== workspaceProjectId) setWorkspaceProjectId(null)
     void bindWorkspace(conversation)
   }
 
@@ -308,11 +312,17 @@ export default function App() {
   }
   const verifyAndRepair = async () => {
     if (!project) return
+    // Verify used to hard-code src/main.js; the script now comes from the actual workspace.
+    const scriptPath = resolveEntry(project.files).scripts[0]
+    if (!scriptPath) {
+      notify('info', '工作区里还没有 JavaScript 文件，没有可验证的内容')
+      return
+    }
     setRepairing(true)
     setActivePanel('code')
     setTerminalOpen(true)
     try {
-      let job = await api.startRepairJob(project.id, project.version)
+      let job = await api.startRepairJob(project.id, project.version, scriptPath)
       setRepairJob(job)
       while (!isRepairJobTerminal(job.status)) {
         await new Promise((resolve) => window.setTimeout(resolve, 400))
@@ -408,7 +418,15 @@ export default function App() {
                 const conversation = conversations.find((item) => item.id === conversationId)
                 if (!conversation) return null
                 const isActive = conversationId === activeConversationId
-                const conversationProjectId = conversation.project_id ?? project?.id ?? ''
+                // Falling back to the visible project would let this conversation's agent
+                // write into another conversation's workspace, so an unbound conversation
+                // waits for bindWorkspace/adoptWorkspace instead.
+                const conversationProjectId = conversation.project_id ?? (workspace.hostedDemo ? project?.id : undefined)
+                if (!conversationProjectId) {
+                  return isActive
+                    ? <div key={conversationId} className="grid h-full place-items-center text-sm text-slate-400">正在准备这个对话的工作区…</div>
+                    : null
+                }
                 return (
                   <div key={conversationId} className={isActive ? 'h-full' : 'hidden'}>
                     <AgentPanel
@@ -483,7 +501,11 @@ export default function App() {
                       <div className={`grid min-h-0 min-w-0 ${terminalOpen ? 'grid-rows-[minmax(0,1fr)_150px]' : 'grid-rows-1'}`}>
                         <div className="relative z-0 flex min-h-0 min-w-0 flex-col overflow-hidden">
                           <div className="flex h-9 shrink-0 items-center border-b border-line bg-[#0b0e13] px-3 text-xs text-slate-400"><Code2 size={12} className="mr-2 text-violet" /><span className="truncate">{workspace.selectedPath}</span>{workspace.dirty && <span className="ml-2 size-1.5 rounded-full bg-acid" />}</div>
-                          <div className="min-h-0 flex-1"><CodeEditor path={workspace.selectedPath} value={workspace.draft} onChange={workspace.setDraft} /></div>
+                          <div className="min-h-0 flex-1">
+                            {workspace.selectedPath
+                              ? <CodeEditor path={workspace.selectedPath} value={workspace.draft} onChange={workspace.setDraft} />
+                              : <div className="grid h-full place-items-center px-6 text-center text-sm leading-6 text-slate-400">这个工作区还没有文件。<br />告诉 Agent 你想构建什么，或用左侧「新建」自己开一个文件。</div>}
+                          </div>
                         </div>
                         {terminalOpen && <div className="min-h-0 border-t border-line bg-[#090b10]"><TerminalPanel version={project.version} fileCount={project.files.length} repairJob={repairJob} repairRun={repairRun} /></div>}
                       </div>

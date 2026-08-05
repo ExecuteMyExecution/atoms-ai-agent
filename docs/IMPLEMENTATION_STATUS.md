@@ -21,9 +21,9 @@
 | --- | --- | --- |
 | 项目骨架与本地环境 | 已完成 | Monorepo、FastAPI、React/Vite、PostgreSQL、Redis、MinIO、Docker Compose 和测试入口已建立。 |
 | 单 Agent 与代码生成 | MVP 完成 | 支持 SSE、Demo Provider、OpenAI Responses 与 DeepSeek Chat Completions 流式适配器，以及结构化增量补丁；模型流有首 token 与 token 间隔双重超时，失败只回策划过的文案；Claude、Gemini 和统一网关尚未完成。 |
-| VFS 与版本管理 | 基础完成 | 文件创建、读取、替换、删除、乐观锁、事务补丁、快照与回滚已实现；`postgres` 模式下项目、文件与快照落库，补丁应用取行锁保证跨 worker 一致。 |
+| VFS 与版本管理 | 基础完成 | 文件创建、读取、替换、删除、乐观锁、事务补丁、快照与回滚已实现；新建项目为空工作区（不再预置脚手架，避免锚定 Agent 的第一轮实现），预览/发布/Verify 的入口文件按工作区实际引用推导；`postgres` 模式下项目、文件与快照落库，补丁应用取行锁保证跨 worker 一致。 |
 | Web IDE | MVP 完成 | 对话区、文件树、Monaco（按需加载）、代码与页面按需侧栏、iframe 实时预览已实现；侧边栏可折叠，对话与工作区分栏宽度可拖拽并记忆，工作区面板状态按对话记忆，Agent 过程卡片显示单 agent 与总思考耗时。补丁需人工确认后才写入工作区，版本历史可逐条回滚，文件树支持新建/重命名/删除与方向键导航（`role="tree"`），全局操作反馈走 toast，正文最低使用 slate-400（在 `#080a0e` 上实测 7.7:1）。Verify 以后台任务触发隔离验证，可轮询、取消并在 xterm.js 中显示状态与修复轮次，但终端尚未连接交互式 PTY。 |
-| 多 Agent 协作 | 基础完成 | Team Leader、Product Manager、Architect、UI/UX Designer、Engineer、QA Engineer 六角色已实现；Team Leader 先路由再由 `routed_team_dag` 生成最小合法依赖图，纯咨询请求可只执行路由，LangGraph 执行、依赖校验、共享上下文及 Redis 事件均已就位。 |
+| 多 Agent 协作 | 基础完成 | Team Leader、Product Manager、Architect、UI/UX Designer、Engineer、QA Engineer 六角色已实现；Team Leader 先路由再由 `routed_team_dag` 生成最小合法依赖图，纯咨询请求可只执行路由，LangGraph 执行、依赖校验、共享上下文及 Redis 事件均已就位。单个专家上游超时只把该阶段置为 `failed`，其余产出仍会交付并在回答与 `team.done.failed_tasks` 中如实说明；按阶段自动重跑尚未实现。 |
 | 对话工作区 | 基础完成 | ChatGPT 风格首页、对话列表、按首条用户消息自动生成标题、消息增量保存已实现；每个对话绑定独立 project，切换对话不中断后台运行，侧边栏显示运行中指示。对话按租户隔离并落 `atoms_conversations`；首次切到 postgres 时自动导入旧 JSON 历史。尚未做跨实例的运行协调。 |
 | 错误恢复 | 基础闭环完成 | Runner 返回结构化退出码、stdout/stderr 和超时状态；失败可触发 Engineer 增量补丁与 VFS 快照，API 允许 1–3 次尝试（Web 默认提交 2 次）。后台执行、状态查询、人工取消与取消传播已完成，任务与构建记录落库，重启时中断任务如实置为失败；策略化回滚与跨进程队列续跑尚未完成。 |
 | Supabase BaaS | 基础完成 | 租户、成员、项目、文件、快照、运行、部署、用量表及 RLS migration 已提供，JWT/JWKS 验证已实现；当前运行时用的是 API 自有 schema（不依赖 `auth.users`），前端登录与托管 Storage 流程未接通。 |

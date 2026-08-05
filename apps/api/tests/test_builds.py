@@ -28,28 +28,29 @@ class FakeRunnerClient:
 
 
 @pytest.mark.asyncio
-async def test_build_service_applies_tenant_and_version_boundary() -> None:
+async def test_build_service_applies_tenant_and_version_boundary(seed_workspace) -> None:
     vfs = InMemoryVFS()
     project = await vfs.create_project("Build", tenant_id="tenant-a")
+    seeded = await seed_workspace(vfs, project, tenant_id="tenant-a")
     runner = FakeRunnerClient()
     service = BuildService(vfs=vfs, runner=runner)
 
     result = await service.build(
         tenant_id="tenant-a",
         project_id=project.id,
-        expected_version=1,
+        expected_version=seeded.version,
         command=["node", "src/main.js"],
         timeout_seconds=10,
     )
     assert result.status == "succeeded"
-    assert result.project_version == 1
+    assert result.project_version == seeded.version
     assert runner.command == ["node", "src/main.js"]
     assert runner.files
     with pytest.raises(VersionConflictError):
         await service.build(
             tenant_id="tenant-a",
             project_id=project.id,
-            expected_version=2,
+            expected_version=seeded.version + 1,
             command=["node", "src/main.js"],
             timeout_seconds=10,
         )

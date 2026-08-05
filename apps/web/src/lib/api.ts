@@ -45,13 +45,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ project_id: projectId, expected_version: expectedVersion }),
     }),
-  startRepairJob: (projectId: string, expectedVersion: number) =>
+  startRepairJob: (projectId: string, expectedVersion: number, scriptPath: string) =>
     request<BuildRepairJob>('/build-repair-jobs', {
       method: 'POST',
       body: JSON.stringify({
         project_id: projectId,
         expected_version: expectedVersion,
-        command: ['node', '--check', 'src/main.js'],
+        command: ['node', '--check', scriptPath],
         timeout_seconds: 30,
         max_attempts: 2,
       }),

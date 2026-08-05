@@ -74,7 +74,7 @@ async def test_projects_snapshots_and_patches_survive_a_new_process() -> None:
         # A second adapter stands in for a restarted process against the same database.
         reopened = PostgresVFS(database)
         restored = await reopened.get_project(project.id, tenant_id="tenant-persist")
-        assert {file.path for file in restored.files} >= {"src/added.js", "index.html"}
+        assert {file.path for file in restored.files} == {"src/added.js"}
         assert restored.version == patched.version
 
         snapshots = await reopened.list_snapshots(project.id, tenant_id="tenant-persist")

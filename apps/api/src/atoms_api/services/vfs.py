@@ -17,37 +17,10 @@ from atoms_api.domain.models import (
     SnapshotResponse,
 )
 
-DEFAULT_FILES = {
-    "index.html": """<!doctype html>
-<html lang=\"en\">
-  <head><meta charset=\"UTF-8\" /><meta name=\"viewport\" content=\"width=device-width\" /></head>
-  <body><main id=\"app\"></main></body>
-</html>
-""",
-    "src/main.js": """const app = document.querySelector('#app');
-app.innerHTML = `
-  <section class=\"hero\">
-    <span class=\"eyebrow\">ATOMS / LIVE</span>
-    <h1>Build at the speed of thought.</h1>
-    <p>Ask the AI agent to evolve this project, then preview every safe incremental change.</p>
-    <button id=\"launch\">Create something</button>
-  </section>
-`;
-
-document.querySelector('#launch').addEventListener('click', () => {
-  document.querySelector('#launch').textContent = 'Ready to build';
-});
-""",
-    "src/styles.css": """:root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #090b0f; color: #f6f7fb; }
-* { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: radial-gradient(circle at 70% 20%, #1d2641 0, #090b0f 42%); }
-.hero { width: min(720px, 90vw); padding: 64px; border: 1px solid #293047; border-radius: 28px; background: rgba(13, 16, 24, .82); box-shadow: 0 40px 100px #0008; }
-.eyebrow { font: 12px ui-monospace, monospace; letter-spacing: .16em; color: #8da2ff; }
-h1 { margin: 18px 0; max-width: 600px; font-size: clamp(42px, 8vw, 76px); line-height: .96; letter-spacing: -.055em; }
-p { max-width: 560px; color: #aeb6ca; font-size: 18px; line-height: 1.6; }
-button { margin-top: 20px; padding: 14px 20px; border: 0; border-radius: 12px; background: #a8ff78; color: #10200a; font-weight: 700; cursor: pointer; }
-""",
-}
+# A new project starts empty on purpose. Shipping scaffolding files put their full text
+# into the Engineer's prompt, which anchored every first request onto editing index.html /
+# src/main.js instead of choosing a structure that fits the request.
+DEFAULT_FILES: dict[str, str] = {}
 
 DEFAULT_TENANT_ID = "local-tenant"
 

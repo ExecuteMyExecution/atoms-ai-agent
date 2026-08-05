@@ -27,6 +27,27 @@ class ScriptedRunner:
         return self.executions.pop(0)
 
 
+def seeded_project(client: TestClient) -> dict:
+    """Give the app's starting project some files; a new project is empty."""
+    project = client.get("/api/v1/projects").json()[0]
+    response = client.post(
+        f"/api/v1/projects/{project['id']}/patches",
+        json={
+            "base_version": project["version"],
+            "message": "Seed workspace",
+            "operations": [
+                {
+                    "type": "create",
+                    "path": "src/main.js",
+                    "content": "document.querySelector('#app').textContent = 'ok';",
+                }
+            ],
+        },
+    )
+    assert response.status_code in (200, 201)
+    return response.json()
+
+
 class BlockingRunner:
     def __init__(self) -> None:
         self.started = False
@@ -49,8 +70,9 @@ class BlockingRepairService:
 
 
 class FixingAgent:
-    def __init__(self) -> None:
+    def __init__(self, base_version: int = 1) -> None:
         self.diagnostic = ""
+        self.base_version = base_version
 
     async def propose_build_repair(self, project_id, diagnostic, *, tenant_id):
         assert project_id
@@ -60,7 +82,7 @@ class FixingAgent:
             message="Replace the broken marker.",
             patch=PatchRequest.model_validate(
                 {
-                    "base_version": 1,
+                    "base_version": self.base_version,
                     "message": "Auto-repair build failure",
                     "operations": [
                         {
@@ -110,9 +132,10 @@ async def test_immediate_repair_cancel_converges_before_job_coroutine_starts() -
 
 
 @pytest.mark.asyncio
-async def test_failed_build_is_patched_snapshotted_and_retried() -> None:
+async def test_failed_build_is_patched_snapshotted_and_retried(seed_workspace) -> None:
     vfs = InMemoryVFS()
     project = await vfs.create_project("Repair", tenant_id="tenant-a")
+    seeded = await seed_workspace(vfs, project, tenant_id="tenant-a")
     runner = ScriptedRunner(
         [
             execution("failed", exit_code=1, stderr="SyntaxError: broken marker"),
@@ -120,7 +143,7 @@ async def test_failed_build_is_patched_snapshotted_and_retried() -> None:
         ]
     )
     builds = BuildService(vfs=vfs, runner=runner)
-    agent = FixingAgent()
+    agent = FixingAgent(seeded.version)
     publisher = MemoryEventPublisher()
     service = BuildRepairService(
         vfs=vfs,
@@ -132,16 +155,16 @@ async def test_failed_build_is_patched_snapshotted_and_retried() -> None:
     result = await service.repair(
         tenant_id="tenant-a",
         project_id=project.id,
-        expected_version=1,
+        expected_version=seeded.version,
         command=["node", "src/main.js"],
         timeout_seconds=10,
         max_attempts=2,
     )
 
     assert result.status == "succeeded"
-    assert result.current_version == 2
+    assert result.current_version == seeded.version + 1
     assert len(result.attempts) == 2
-    assert result.attempts[0].applied_version == 2
+    assert result.attempts[0].applied_version == seeded.version + 1
     assert result.attempts[1].build.status == "succeeded"
     assert "untrusted data" in agent.diagnostic
     updated = await vfs.get_project(project.id, tenant_id="tenant-a")
@@ -160,9 +183,10 @@ async def test_failed_build_is_patched_snapshotted_and_retried() -> None:
 
 
 @pytest.mark.asyncio
-async def test_repair_stops_when_agent_has_no_valid_patch() -> None:
+async def test_repair_stops_when_agent_has_no_valid_patch(seed_workspace) -> None:
     vfs = InMemoryVFS()
     project = await vfs.create_project("Blocked", tenant_id="tenant-a")
+    seeded = await seed_workspace(vfs, project, tenant_id="tenant-a")
     service = BuildRepairService(
         vfs=vfs,
         builds=BuildService(
@@ -175,13 +199,13 @@ async def test_repair_stops_when_agent_has_no_valid_patch() -> None:
     result = await service.repair(
         tenant_id="tenant-a",
         project_id=project.id,
-        expected_version=1,
+        expected_version=seeded.version,
         command=["node", "src/main.js"],
         timeout_seconds=10,
         max_attempts=2,
     )
     assert result.status == "blocked"
-    assert result.current_version == 1
+    assert result.current_version == seeded.version
     assert result.attempts[0].error == "Agent did not return a valid incremental patch"
 
 
@@ -197,7 +221,7 @@ def test_build_repair_http_contract() -> None:
         runner_client=runner,
     )
     with TestClient(app) as client:
-        project = client.get("/api/v1/projects").json()[0]
+        project = seeded_project(client)
         response = client.post(
             "/api/v1/build-repairs",
             json={
@@ -220,7 +244,7 @@ def test_background_build_repair_job_completes() -> None:
         runner_client=ScriptedRunner([execution("succeeded", exit_code=0)]),
     )
     with TestClient(app) as client:
-        project = client.get("/api/v1/projects").json()[0]
+        project = seeded_project(client)
         response = client.post(
             "/api/v1/build-repair-jobs",
             json={
@@ -249,7 +273,7 @@ def test_background_build_repair_job_cancels_active_runner() -> None:
         runner_client=runner,
     )
     with TestClient(app) as client:
-        project = client.get("/api/v1/projects").json()[0]
+        project = seeded_project(client)
         job_id = client.post(
             "/api/v1/build-repair-jobs",
             json={

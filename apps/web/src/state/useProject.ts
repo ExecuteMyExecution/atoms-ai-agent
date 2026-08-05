@@ -75,17 +75,15 @@ export function useProject(projectId?: string | null) {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      let current: Project
-      if (projectId) {
-        current = await api.getProject(projectId)
-      } else {
-        // Conversations created before workspaces were per-conversation have no
-        // project of their own, so they fall back to the tenant's first project.
-        const projects = await api.listProjects()
-        current = projects[0]
-          ? await api.getProject(projects[0].id)
-          : await api.createProject('Welcome project')
+      if (!projectId) {
+        // No conversation is bound yet. Adopting the tenant's first project here is what
+        // leaked one conversation's files into another, so the workspace stays empty and
+        // this call only probes whether an API exists at all (the hosted demo has none).
+        await api.listProjects()
+        setProject(null)
+        return
       }
+      const current = await api.getProject(projectId)
       setProject(current)
       const firstPath = current.files.some((file) => file.path === selectedPath)
         ? selectedPath

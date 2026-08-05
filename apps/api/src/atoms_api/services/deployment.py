@@ -1,4 +1,5 @@
 import asyncio
+import re
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Protocol
@@ -249,13 +250,72 @@ class StaticDeploymentService:
         return deployment, content
 
     @staticmethod
-    def _build_html(files: dict[str, str]) -> str:
-        html = files.get(
-            "index.html", "<!doctype html><html><head></head><body></body></html>"
+    def _resolve_ref(ref: str, from_path: str, paths: list[str]) -> str | None:
+        clean = re.split(r"[?#]", ref.removeprefix("./"))[0]
+        directory = from_path.rsplit("/", 1)[0] + "/" if "/" in from_path else ""
+        for candidate in (clean, f"{directory}{clean}", clean.lstrip("/")):
+            if candidate in paths:
+                return candidate
+        return None
+
+    @classmethod
+    def _build_html(cls, files: dict[str, str]) -> str:
+        # The entry document, styles and scripts used to be the fixed paths index.html /
+        # src/styles.css / src/main.js, so an agent that named files differently published
+        # a blank page. The HTML's own references decide now.
+        if not files:
+            return "<!doctype html><html><head></head><body></body></html>"
+        paths = sorted(files)
+        html_path = (
+            "index.html"
+            if "index.html" in files
+            else next((path for path in paths if path.endswith(".html")), None)
         )
-        styles = files.get("src/styles.css", "").replace("</style", "<\\/style")
-        script = files.get("src/main.js", "").replace("</script", "<\\/script")
-        head = f'<meta http-equiv="Content-Security-Policy" content="{PREVIEW_CSP}"><style>{styles}</style>'
-        body = f"<script>{script}</script>"
+        html = files.get(html_path, "") if html_path else ""
+
+        def referenced(pattern: str) -> list[str]:
+            found: list[str] = []
+            for ref in re.findall(pattern, html, re.IGNORECASE):
+                if not ref or re.match(r"^(https?:|//|data:|#)", ref, re.IGNORECASE):
+                    continue
+                resolved = cls._resolve_ref(ref, html_path or "", paths)
+                if resolved and resolved not in found:
+                    found.append(resolved)
+            return found
+
+        styles = referenced(r"<link[^>]+href=[\"']([^\"']+)[\"'][^>]*>") or [
+            path for path in paths if path.endswith(".css")
+        ]
+        scripts = referenced(r"<script[^>]+src=[\"']([^\"']+)[\"'][^>]*>") or [
+            path for path in paths if path.endswith(".js")
+        ]
+
+        def drop_if_local(match: re.Match[str]) -> str:
+            ref = match.group(1)
+            if re.match(r"^(https?:|//|data:|#)", ref, re.IGNORECASE):
+                return match.group(0)
+            return "" if cls._resolve_ref(ref, html_path or "", paths) else match.group(0)
+
+        html = html or "<!doctype html><html><head></head><body></body></html>"
+        # Inlined files are already in the document; their tags would only make the
+        # published page request assets that were never uploaded.
+        html = re.sub(
+            r"<link[^>]+href=[\"']([^\"']+)[\"'][^>]*>", drop_if_local, html, flags=re.IGNORECASE
+        )
+        html = re.sub(
+            r"<script[^>]+src=[\"']([^\"']+)[\"'][^>]*>(?:\s*</script>)?",
+            drop_if_local,
+            html,
+            flags=re.IGNORECASE,
+        )
+
+        style_text = "\n".join(
+            files.get(path, "").replace("</style", "<\\/style") for path in styles
+        )
+        script_text = "\n".join(
+            files.get(path, "").replace("</script", "<\\/script") for path in scripts
+        )
+        head = f'<meta http-equiv="Content-Security-Policy" content="{PREVIEW_CSP}"><style>{style_text}</style>'
+        body = f"<script>{script_text}</script>"
         html = html.replace("</head>", f"{head}</head>", 1) if "</head>" in html else head + html
         return html.replace("</body>", f"{body}</body>", 1) if "</body>" in html else html + body

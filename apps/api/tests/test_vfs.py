@@ -6,15 +6,16 @@ from atoms_api.services.vfs import InMemoryVFS
 
 
 @pytest.mark.asyncio
-async def test_incremental_patch_creates_snapshot_and_updates_version() -> None:
+async def test_incremental_patch_creates_snapshot_and_updates_version(seed_workspace) -> None:
     vfs = InMemoryVFS()
     project = await vfs.create_project("Test")
+    seeded = await seed_workspace(vfs, project)
 
     updated = await vfs.apply_patch(
         project.id,
         PatchRequest.model_validate(
             {
-                "base_version": project.version,
+                "base_version": seeded.version,
                 "message": "Change heading",
                 "operations": [
                     {
@@ -28,21 +29,22 @@ async def test_incremental_patch_creates_snapshot_and_updates_version() -> None:
         ),
     )
 
-    assert updated.version == 2
+    assert updated.version == 3
     assert "Ship an idea today." in next(
         file.content for file in updated.files if file.path == "src/main.js"
     )
     snapshots = await vfs.list_snapshots(project.id)
-    assert [snapshot.version for snapshot in snapshots] == [2, 1]
+    assert [snapshot.version for snapshot in snapshots] == [3, 2, 1]
 
 
 @pytest.mark.asyncio
-async def test_patch_is_atomic_on_conflict() -> None:
+async def test_patch_is_atomic_on_conflict(seed_workspace) -> None:
     vfs = InMemoryVFS()
     project = await vfs.create_project("Test")
+    seeded = await seed_workspace(vfs, project)
     patch = PatchRequest.model_validate(
         {
-            "base_version": project.version,
+            "base_version": seeded.version,
             "operations": [
                 {"type": "create", "path": "new.txt", "content": "new"},
                 {
@@ -59,7 +61,7 @@ async def test_patch_is_atomic_on_conflict() -> None:
         await vfs.apply_patch(project.id, patch)
 
     current = await vfs.get_project(project.id)
-    assert current.version == 1
+    assert current.version == seeded.version
     assert all(file.path != "new.txt" for file in current.files)
 
 

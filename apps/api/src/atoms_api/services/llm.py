@@ -52,6 +52,50 @@ class TimeBoundedProvider:
             yield chunk
 
 
+DEMO_SCAFFOLD = {
+    "index.html": (
+        "<!doctype html>\n<html lang=\"en\">\n  <head><meta charset=\"UTF-8\" />"
+        "<link rel=\"stylesheet\" href=\"styles.css\" /></head>\n"
+        "  <body><main id=\"app\"></main><script src=\"main.js\"></script></body>\n</html>\n"
+    ),
+    "main.js": (
+        "document.querySelector('#app').innerHTML = "
+        "'<h1>Built by a coordinated AI team.</h1>';\n"
+    ),
+    "styles.css": "body { margin: 0; display: grid; place-items: center; min-height: 100vh; }\n",
+}
+
+
+def demo_patch_block(version: int, files: dict[str, Any], message: str) -> str:
+    """Build the demo patch.
+
+    A new project is empty now, so the offline provider creates the scaffold on the first
+    run and only edits an existing script once one is there.
+    """
+    script = next((path for path in sorted(files) if path.endswith(".js")), None)
+    heading = re.search(r"<h1>(.*?)</h1>", files.get(script, ""), re.DOTALL) if script else None
+    if heading and heading.group(1):
+        operations = (
+            f'{{"type":"replace","path":{json_string(script)},'
+            f'"old_text":{json_string(heading.group(1))},'
+            f'"new_text":{json_string("Built by a coordinated AI team.")}}}'
+        )
+    else:
+        operations = ",".join(
+            f'{{"type":"create","path":{json_string(path)},"content":{json_string(content)}}}'
+            for path, content in DEMO_SCAFFOLD.items()
+            if path not in files
+        )
+        if not operations:
+            return ""
+    return (
+        "```atoms-patch\n"
+        f'{{"base_version":{version},"message":{json_string(message)},'
+        f'"operations":[{operations}]}}\n'
+        "```"
+    )
+
+
 class DemoProvider:
     """Offline provider that proves the complete streaming/patch flow without credentials."""
 
@@ -77,32 +121,26 @@ class DemoProvider:
         elif role == "ui_designer":
             response = "UI/UX: preserve the current hierarchy and responsive layout, make the requested outcome visible in the primary heading, retain keyboard behavior, and reuse existing typography and color tokens."
         elif role == "engineer":
-            source = context.get("files", {}).get("src/main.js", "")
-            heading = re.search(r"<h1>(.*?)</h1>", source, re.DOTALL)
-            old_heading = heading.group(1) if heading else "Build at the speed of thought."
-            new_heading = "Built by a coordinated AI team."
+            patch = demo_patch_block(
+                version, context.get("files", {}), "Team: deliver the requested change"
+            )
             response = (
-                "I prepared the smallest unique text replacement requested by the team.\n\n"
-                "```atoms-patch\n"
-                f'{{"base_version":{version},"message":"Team: refine hero message",'
-                '"operations":[{"type":"replace","path":"src/main.js",'
-                f'"old_text":{json_string(old_heading)},'
-                f'"new_text":{json_string(new_heading)}}}]}}\n'
-                "```"
+                "I prepared the smallest safe patch requested by the team.\n\n" + patch
+                if patch
+                else "The workspace already matches the request, so no patch is needed."
             )
         elif role == "qa_engineer":
             response = "PASS: the proposal satisfies the visible-copy acceptance criterion, changes one unique fragment, preserves the version guard and snapshot rollback, and introduces no executable or accessibility regression."
         elif stage == "leader_review":
             response = "Approved: architecture and UI guidance are aligned, QA passed the acceptance criteria, and the incremental proposal remains version-guarded, reversible, and sandbox-safe."
         else:
+            patch = demo_patch_block(
+                version, context.get("files", {}), "AI: deliver the requested change"
+            )
             response = (
-                "I prepared a small, incremental visual update. Review it before applying.\n\n"
-                "```atoms-patch\n"
-                f'{{"base_version":{version},"message":"AI: refine hero copy",'
-                '"operations":[{"type":"replace","path":"src/main.js",'
-                '"old_text":"Build at the speed of thought.",'
-                '"new_text":"Turn ideas into working software."}]}\n'
-                "```"
+                "I prepared a small, incremental update. Review it before applying.\n\n" + patch
+                if patch
+                else "The workspace already matches the request, so no patch is needed."
             )
         for start in range(0, len(response), 28):
             await asyncio.sleep(0)
@@ -203,6 +241,11 @@ The JSON shape is:
 
 For existing files, use replace operations with the smallest stable unique old_text fragment.
 Do not rewrite an entire existing file. Do not use absolute paths or parent traversal.
+
+A new project starts with no files at all. When the workspace is empty, choose the structure the
+request actually needs and create those files; do not assume any particular file name exists. The
+preview and the published page derive their entry document from the workspace, so include one HTML
+file that references its own scripts and stylesheets with relative paths.
 """
 
 ENGINEER_PROMPT = SYSTEM_PROMPT.replace("single engineering agent", "Engineer in a multi-agent team")

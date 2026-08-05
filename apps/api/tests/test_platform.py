@@ -47,9 +47,12 @@ async def test_usage_meter_enforces_monthly_quota() -> None:
 
 
 @pytest.mark.asyncio
-async def test_static_deployment_is_versioned_and_never_executes_server_code() -> None:
+async def test_static_deployment_is_versioned_and_never_executes_server_code(
+    seed_workspace,
+) -> None:
     vfs = InMemoryVFS()
     project = await vfs.create_project("Deploy", tenant_id="tenant-a")
+    seeded = await seed_workspace(vfs, project, tenant_id="tenant-a")
     artifacts = InMemoryArtifactStore()
     service = StaticDeploymentService(
         vfs=vfs,
@@ -58,15 +61,19 @@ async def test_static_deployment_is_versioned_and_never_executes_server_code() -
     )
 
     deployment = await service.deploy(
-        tenant_id="tenant-a", project_id=project.id, expected_version=1
+        tenant_id="tenant-a", project_id=project.id, expected_version=seeded.version
     )
     _, content = await service.get_public_artifact(deployment.url.rsplit("/", 1)[-1])
     assert deployment.status == "published"
     assert b"Content-Security-Policy" in content
     assert b"Build at the speed of thought" in content
+    # The script and stylesheet are inlined, so the published page must not also ask for
+    # files that were never uploaded.
+    assert b'src="src/main.js"' not in content
+    assert b'href="src/styles.css"' not in content
     with pytest.raises(VersionConflictError):
         await service.deploy(
-            tenant_id="tenant-a", project_id=project.id, expected_version=2
+            tenant_id="tenant-a", project_id=project.id, expected_version=seeded.version + 1
         )
 
 
