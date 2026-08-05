@@ -24,7 +24,7 @@ async def create_conversation(
     principal: CurrentPrincipal,
 ) -> ConversationResponse:
     return await request.app.state.conversations.create(
-        payload.title, tenant_id=principal.tenant_id
+        payload.title, tenant_id=principal.tenant_id, project_id=payload.project_id
     )
 
 
@@ -49,6 +49,7 @@ async def update_conversation(
         tenant_id=principal.tenant_id,
         title=payload.title,
         messages=payload.messages,
+        project_id=payload.project_id,
     )
 
 

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TypedDict
@@ -8,6 +9,7 @@ from uuid import uuid4
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field, field_validator
 
+from atoms_api.core.errors import client_safe_message, error_code
 from atoms_api.domain.models import (
     AgentRole,
     AgentTaskResponse,
@@ -21,6 +23,8 @@ from atoms_api.services.llm import ENGINEER_PROMPT, LLMProvider
 from atoms_api.services.patch_parser import parse_patch_proposal
 from atoms_api.services.shared_context import SharedContextStore
 from atoms_api.services.vfs import DEFAULT_TENANT_ID, InMemoryVFS
+
+logger = logging.getLogger("atoms.team")
 
 
 class TeamState(TypedDict, total=False):
@@ -261,11 +265,20 @@ class TeamOrchestrator:
                     "tasks": [task.model_dump(mode="json") for task in summary.tasks],
                 },
             )
-        except Exception as error:  # noqa: BLE001 - workflow failures must terminate the SSE stream
+        except Exception as error:
+            # A workflow failure must terminate the SSE stream instead of hanging it.
+            logger.exception(
+                "team run failed",
+                extra={"run_id": run_id, "project_id": project_id, "tenant_id": tenant_id},
+            )
             await self._contexts.finish_run(run_id, "failed")
             await emit(
                 "team.error",
-                {"run_id": run_id, "code": "team_workflow_error", "message": str(error)},
+                {
+                    "run_id": run_id,
+                    "code": error_code(error, fallback="team_workflow_error"),
+                    "message": client_safe_message(error),
+                },
             )
         finally:
             await queue.put(None)

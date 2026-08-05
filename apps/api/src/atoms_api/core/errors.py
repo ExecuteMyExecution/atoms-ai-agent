@@ -52,3 +52,19 @@ class RunnerUnavailableError(AtomsError):
 class RunnerRejectedError(AtomsError):
     def __init__(self, message: str):
         super().__init__(message, code="runner_rejected", status_code=422)
+
+
+class UpstreamTimeoutError(AtomsError):
+    def __init__(self, message: str = "The model provider stopped responding"):
+        super().__init__(message, code="upstream_timeout", status_code=504)
+
+
+def client_safe_message(error: BaseException) -> str:
+    """Domain errors carry curated text; anything else must not leak internals."""
+    if isinstance(error, AtomsError):
+        return error.message
+    return "The agent run failed unexpectedly; the server logs hold the details"
+
+
+def error_code(error: BaseException, *, fallback: str) -> str:
+    return error.code if isinstance(error, AtomsError) else fallback

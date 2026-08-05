@@ -59,15 +59,15 @@ export const api = {
   cancelRepairJob: (jobId: string) =>
     request<BuildRepairJob>(`/build-repair-jobs/${jobId}`, { method: 'DELETE' }),
   listConversations: () => request<ConversationRecord[]>('/conversations'),
-  createConversation: (title: string) =>
+  createConversation: (title: string, projectId?: string) =>
     request<ConversationRecord>('/conversations', {
       method: 'POST',
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, project_id: projectId ?? null }),
     }),
-  updateConversation: (id: string, title: string, messages: ConversationRecordMessage[]) =>
+  updateConversation: (id: string, title: string, messages: ConversationRecordMessage[], projectId?: string) =>
     request<ConversationRecord>(`/conversations/${id}`, {
       method: 'PUT',
-      body: JSON.stringify({ title, messages }),
+      body: JSON.stringify({ title, messages, project_id: projectId ?? null }),
     }),
   deleteConversation: (id: string) =>
     requestNoContent(`/conversations/${id}`, { method: 'DELETE' }),

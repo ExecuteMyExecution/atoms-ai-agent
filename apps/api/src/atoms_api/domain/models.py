@@ -106,17 +106,22 @@ class ConversationMessageRecord(BaseModel):
 
 class CreateConversationRequest(BaseModel):
     title: str = Field(default="新对话", min_length=1, max_length=80)
+    project_id: str | None = Field(default=None, max_length=80)
 
 
 class UpdateConversationRequest(BaseModel):
     title: str = Field(min_length=1, max_length=80)
     messages: list[ConversationMessageRecord] = Field(default_factory=list, max_length=200)
+    # Omitted by ordinary message saves; only sent when a workspace is bound.
+    project_id: str | None = Field(default=None, max_length=80)
 
 
 class ConversationResponse(BaseModel):
     id: str
     tenant_id: str
     title: str
+    # Each conversation owns its own workspace; older records predate the field.
+    project_id: str | None = None
     messages: list[ConversationMessageRecord]
     created_at: datetime
     updated_at: datetime
@@ -136,6 +141,8 @@ class AgentTaskResponse(BaseModel):
     dependencies: list[str]
     status: TaskStatus = TaskStatus.PENDING
     result: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
 
 
 class AgentMessageResponse(BaseModel):
@@ -198,6 +205,9 @@ class DeploymentResponse(BaseModel):
     project_id: str
     project_version: int
     status: Literal["published", "failed"]
+    # False when the artifact only reached the in-process fallback because object
+    # storage was unavailable; the deployment will not survive a restart.
+    artifact_durable: bool = True
     domain: str
     url: str
     artifact_key: str

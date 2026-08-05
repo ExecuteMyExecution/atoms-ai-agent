@@ -64,7 +64,7 @@ function applyHostedPatch(project: Project, patch: Patch): Project {
   return { ...project, version: project.version + 1, files }
 }
 
-export function useProject() {
+export function useProject(projectId?: string | null) {
   const [project, setProject] = useState<Project | null>(null)
   const [selectedPath, setSelectedPath] = useState('src/main.js')
   const [draft, setDraft] = useState('')
@@ -75,10 +75,17 @@ export function useProject() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const projects = await api.listProjects()
-      const current = projects[0]
-        ? await api.getProject(projects[0].id)
-        : await api.createProject('Welcome project')
+      let current: Project
+      if (projectId) {
+        current = await api.getProject(projectId)
+      } else {
+        // Conversations created before workspaces were per-conversation have no
+        // project of their own, so they fall back to the tenant's first project.
+        const projects = await api.listProjects()
+        current = projects[0]
+          ? await api.getProject(projects[0].id)
+          : await api.createProject('Welcome project')
+      }
       setProject(current)
       const firstPath = current.files.some((file) => file.path === selectedPath)
         ? selectedPath
@@ -96,18 +103,19 @@ export function useProject() {
     } finally {
       setLoading(false)
     }
-  }, [selectedPath])
+  }, [projectId, selectedPath])
 
   useEffect(() => {
-    // Mount-time fetch: `load` sets state synchronously before awaiting, which
-    // react-hooks/set-state-in-effect flags. Moving it out needs a data-fetching
-    // library or Suspense; `loading` already starts true, so the extra render is
-    // the one React would do anyway.
+    // Mount-time and project-switch fetch: `load` sets state synchronously before
+    // awaiting, which react-hooks/set-state-in-effect flags. Moving it out needs a
+    // data-fetching library or Suspense; `loading` already starts true, so the extra
+    // render is the one React would do anyway.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load()
-    // Initial load must run only once; file selection has its own state transition.
+    // Only the project identity should trigger a reload; file selection has its own
+    // state transition and must not refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [projectId])
 
   const selectedFile = useMemo(
     () => project?.files.find((file) => file.path === selectedPath) ?? null,

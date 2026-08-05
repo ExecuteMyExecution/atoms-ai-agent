@@ -1,6 +1,8 @@
 import asyncio
+from collections import deque
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from typing import Protocol
 from uuid import uuid4
 
 from atoms_api.core.errors import QuotaExceededError
@@ -14,10 +16,57 @@ def estimate_tokens(text: str) -> int:
     return max(1, (len(text) + 3) // 4)
 
 
+def usage_period(moment: datetime) -> str:
+    return moment.strftime("%Y-%m")
+
+
+class UsageRepository(Protocol):
+    async def insert(self, record: UsageRecordResponse) -> None: ...
+
+    async def month_totals(self, tenant_id: str, period: str) -> tuple[int, int]: ...
+
+    async def recent(self, tenant_id: str, limit: int) -> list[UsageRecordResponse]: ...
+
+
+class InMemoryUsageRepository:
+    """Development store that keeps exact monthly totals without growing forever.
+
+    Totals are aggregated per tenant and period, while only the newest records are kept
+    for the detail endpoint; the previous implementation appended every record to an
+    unbounded list.
+    """
+
+    def __init__(self, *, max_records: int = 500) -> None:
+        self._totals: dict[tuple[str, str], list[int]] = {}
+        self._recent: deque[UsageRecordResponse] = deque(maxlen=max_records)
+
+    async def insert(self, record: UsageRecordResponse) -> None:
+        key = (record.tenant_id, usage_period(record.created_at))
+        totals = self._totals.setdefault(key, [0, 0])
+        totals[0] += record.input_tokens
+        totals[1] += record.output_tokens
+        self._recent.append(record)
+
+    async def month_totals(self, tenant_id: str, period: str) -> tuple[int, int]:
+        totals = self._totals.get((tenant_id, period), [0, 0])
+        return totals[0], totals[1]
+
+    async def recent(self, tenant_id: str, limit: int) -> list[UsageRecordResponse]:
+        matching = [item for item in reversed(self._recent) if item.tenant_id == tenant_id]
+        return [item.model_copy(deep=True) for item in matching[:limit]]
+
+
 class UsageMeter:
-    def __init__(self, *, monthly_limit: int) -> None:
+    def __init__(
+        self,
+        *,
+        monthly_limit: int,
+        repository: UsageRepository | None = None,
+        record_page_size: int = 200,
+    ) -> None:
         self.monthly_limit = monthly_limit
-        self._records: list[UsageRecordResponse] = []
+        self._repository = repository or InMemoryUsageRepository()
+        self._record_page_size = record_page_size
         self._lock = asyncio.Lock()
 
     async def ensure_capacity(self, tenant_id: str, pending_tokens: int) -> None:
@@ -51,19 +100,12 @@ class UsageMeter:
             created_at=datetime.now(UTC),
         )
         async with self._lock:
-            self._records.append(record)
+            await self._repository.insert(record)
         return record
 
     async def summary(self, tenant_id: str) -> UsageSummaryResponse:
-        period = datetime.now(UTC).strftime("%Y-%m")
-        async with self._lock:
-            records = [
-                item
-                for item in self._records
-                if item.tenant_id == tenant_id and item.created_at.strftime("%Y-%m") == period
-            ]
-        input_tokens = sum(item.input_tokens for item in records)
-        output_tokens = sum(item.output_tokens for item in records)
+        period = usage_period(datetime.now(UTC))
+        input_tokens, output_tokens = await self._repository.month_totals(tenant_id, period)
         total = input_tokens + output_tokens
         return UsageSummaryResponse(
             tenant_id=tenant_id,
@@ -76,12 +118,7 @@ class UsageMeter:
         )
 
     async def list_records(self, tenant_id: str) -> list[UsageRecordResponse]:
-        async with self._lock:
-            return [
-                item.model_copy(deep=True)
-                for item in reversed(self._records)
-                if item.tenant_id == tenant_id
-            ]
+        return await self._repository.recent(tenant_id, self._record_page_size)
 
 
 class MeteredLLMProvider:

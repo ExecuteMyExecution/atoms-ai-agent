@@ -55,6 +55,10 @@ services:
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v4-pro}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      PERSISTENCE_MODE: ${PERSISTENCE_MODE:-postgres}
+      # APP_ENV=production refuses to boot on development defaults; the public demo keeps
+      # its open tenant only by opting in explicitly with ALLOW_UNSAFE_DEFAULTS=true.
+      ALLOW_UNSAFE_DEFAULTS: ${ALLOW_UNSAFE_DEFAULTS:-false}
       REDIS_URL: redis://redis:6379/0
       EVENT_BUS_MODE: auto
       EVENT_PUBLISH_TIMEOUT: 0.25

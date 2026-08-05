@@ -36,6 +36,31 @@ async def test_conversations_are_persisted_and_tenant_isolated(tmp_path) -> None
 
 
 @pytest.mark.asyncio
+async def test_project_binding_survives_message_saves(tmp_path) -> None:
+    store = ConversationStore(tmp_path / "conversations.json")
+    created = await store.create("独立工作区", tenant_id="tenant-a", project_id="project-1")
+    assert created.project_id == "project-1"
+
+    # An ordinary message save omits project_id and must not unbind the workspace.
+    saved = await store.update(
+        created.id,
+        tenant_id="tenant-a",
+        title="独立工作区",
+        messages=[],
+    )
+    assert saved.project_id == "project-1"
+
+    rebound = await store.update(
+        created.id,
+        tenant_id="tenant-a",
+        title="独立工作区",
+        messages=[],
+        project_id="project-2",
+    )
+    assert rebound.project_id == "project-2"
+
+
+@pytest.mark.asyncio
 async def test_delete_removes_the_conversation_from_disk(tmp_path) -> None:
     path = tmp_path / "conversations.json"
     store = ConversationStore(path)

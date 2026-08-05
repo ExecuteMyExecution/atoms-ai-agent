@@ -5,6 +5,8 @@ from typing import Any, Protocol
 
 from redis.exceptions import RedisError
 
+from atoms_api.services.degradation import DegradationLatch
+
 
 class EventPublisher(Protocol):
     async def publish(
@@ -94,11 +96,21 @@ class ResilientEventPublisher:
         primary: EventPublisher,
         fallback: EventPublisher,
         timeout_seconds: float,
+        retry_after_seconds: float = 30.0,
     ) -> None:
         self._primary = primary
         self._fallback = fallback
         self._timeout_seconds = timeout_seconds
-        self.degraded = False
+        self._latch = DegradationLatch(
+            "Redis event bus", retry_after_seconds=retry_after_seconds
+        )
+
+    @property
+    def degraded(self) -> bool:
+        return self._latch.degraded
+
+    def status(self) -> dict[str, object]:
+        return self._latch.status()
 
     async def publish(
         self,
@@ -109,7 +121,7 @@ class ResilientEventPublisher:
         data: dict[str, Any],
         tenant_id: str = "local-tenant",
     ) -> None:
-        if not self.degraded:
+        if self._latch.should_try_primary():
             try:
                 await asyncio.wait_for(
                     self._primary.publish(
@@ -121,9 +133,11 @@ class ResilientEventPublisher:
                     ),
                     timeout=self._timeout_seconds,
                 )
+            except (TimeoutError, OSError, RedisError) as error:
+                self._latch.record_failure(error)
+            else:
+                self._latch.record_success()
                 return
-            except (TimeoutError, OSError, RedisError):
-                self.degraded = True
         await self._fallback.publish(
             project_id=project_id,
             run_id=run_id,

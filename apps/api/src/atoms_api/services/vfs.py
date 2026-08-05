@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -9,6 +10,7 @@ from uuid import uuid4
 from atoms_api.core.errors import NotFoundError, PatchConflictError, VersionConflictError
 from atoms_api.domain.models import (
     FileRecord,
+    PatchOperation,
     PatchRequest,
     ProjectResponse,
     ProjectSummary,
@@ -71,6 +73,59 @@ class Snapshot:
     message: str
     created_at: datetime
     files: dict[str, str]
+
+
+def apply_operations(
+    files: dict[str, str], operations: Iterable[PatchOperation]
+) -> dict[str, str]:
+    """Apply a patch to a file map, or raise without touching the input.
+
+    Shared by the in-memory and PostgreSQL adapters so both enforce identical
+    incremental-edit rules.
+    """
+    next_files = deepcopy(files)
+    for operation in operations:
+        path = normalize_path(operation.path)
+        if operation.type == "create":
+            if path in next_files:
+                raise PatchConflictError(f"Cannot create existing file: {path}")
+            next_files[path] = operation.content
+        elif operation.type == "replace":
+            if path not in next_files:
+                raise PatchConflictError(f"Cannot edit missing file: {path}")
+            occurrences = next_files[path].count(operation.old_text)
+            if occurrences != 1:
+                raise PatchConflictError(
+                    f"Expected exactly one matching fragment in {path}, found {occurrences}"
+                )
+            next_files[path] = next_files[path].replace(
+                operation.old_text, operation.new_text, 1
+            )
+        else:
+            if path not in next_files:
+                raise PatchConflictError(f"Cannot delete missing file: {path}")
+            if (
+                operation.expected_sha256
+                and content_hash(next_files[path]) != operation.expected_sha256
+            ):
+                raise PatchConflictError(f"Content hash mismatch for {path}")
+            del next_files[path]
+    return next_files
+
+
+def project_response(
+    *, project_id: str, tenant_id: str, name: str, version: int, files: dict[str, str]
+) -> ProjectResponse:
+    return ProjectResponse(
+        id=project_id,
+        tenant_id=tenant_id,
+        name=name,
+        version=version,
+        files=[
+            FileRecord(path=path, content=content, sha256=content_hash(content))
+            for path, content in sorted(files.items())
+        ],
+    )
 
 
 @dataclass
@@ -147,30 +202,7 @@ class InMemoryVFS:
             if patch.base_version != project.version:
                 raise VersionConflictError(patch.base_version, project.version)
 
-            next_files = deepcopy(project.files)
-            for operation in patch.operations:
-                path = normalize_path(operation.path)
-                if operation.type == "create":
-                    if path in next_files:
-                        raise PatchConflictError(f"Cannot create existing file: {path}")
-                    next_files[path] = operation.content
-                elif operation.type == "replace":
-                    if path not in next_files:
-                        raise PatchConflictError(f"Cannot edit missing file: {path}")
-                    occurrences = next_files[path].count(operation.old_text)
-                    if occurrences != 1:
-                        raise PatchConflictError(
-                            f"Expected exactly one matching fragment in {path}, found {occurrences}"
-                        )
-                    next_files[path] = next_files[path].replace(
-                        operation.old_text, operation.new_text, 1
-                    )
-                else:
-                    if path not in next_files:
-                        raise PatchConflictError(f"Cannot delete missing file: {path}")
-                    if operation.expected_sha256 and content_hash(next_files[path]) != operation.expected_sha256:
-                        raise PatchConflictError(f"Content hash mismatch for {path}")
-                    del next_files[path]
+            next_files = apply_operations(project.files, patch.operations)
 
             project.files = next_files
             project.version += 1
@@ -229,13 +261,10 @@ class InMemoryVFS:
 
     @staticmethod
     def _response(project: Project) -> ProjectResponse:
-        return ProjectResponse(
-            id=project.id,
+        return project_response(
+            project_id=project.id,
             tenant_id=project.tenant_id,
             name=project.name,
             version=project.version,
-            files=[
-                FileRecord(path=path, content=content, sha256=content_hash(content))
-                for path, content in sorted(project.files.items())
-            ],
+            files=project.files,
         )

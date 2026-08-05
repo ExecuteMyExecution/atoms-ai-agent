@@ -6,7 +6,11 @@ from fastapi.testclient import TestClient
 from atoms_api.core.config import Settings
 from atoms_api.core.errors import NotFoundError, QuotaExceededError, VersionConflictError
 from atoms_api.main import create_app
-from atoms_api.services.deployment import InMemoryArtifactStore, StaticDeploymentService
+from atoms_api.services.deployment import (
+    InMemoryArtifactStore,
+    ResilientArtifactStore,
+    StaticDeploymentService,
+)
 from atoms_api.services.usage import UsageMeter
 from atoms_api.services.vfs import InMemoryVFS
 
@@ -64,6 +68,93 @@ async def test_static_deployment_is_versioned_and_never_executes_server_code() -
         await service.deploy(
             tenant_id="tenant-a", project_id=project.id, expected_version=2
         )
+
+
+@pytest.mark.asyncio
+async def test_artifact_store_degradation_is_reported_and_recovers() -> None:
+    class FlakyStore:
+        def __init__(self) -> None:
+            self.fail = True
+            self.objects: dict[str, bytes] = {}
+
+        async def put(self, key: str, content: bytes) -> None:
+            if self.fail:
+                raise OSError("minio unreachable")
+            self.objects[key] = content
+
+        async def get(self, key: str) -> bytes:
+            if self.fail:
+                raise OSError("minio unreachable")
+            return self.objects[key]
+
+    primary = FlakyStore()
+    store = ResilientArtifactStore(
+        primary=primary,
+        fallback=InMemoryArtifactStore(),
+        retry_after_seconds=0.0,
+    )
+
+    await store.put("a", b"first")
+    assert store.degraded is True
+    assert store.status()["last_error"] == "OSError: minio unreachable"
+    assert await store.get("a") == b"first"
+
+    # A zero cooldown means the next call re-probes the primary, so recovery is automatic.
+    primary.fail = False
+    await store.put("b", b"second")
+    assert store.degraded is False
+    assert store.status()["recoveries"] == 1
+    assert primary.objects["b"] == b"second"
+
+
+@pytest.mark.asyncio
+async def test_deployment_reports_when_the_artifact_is_not_durable() -> None:
+    class BrokenStore:
+        async def put(self, key: str, content: bytes) -> None:
+            raise OSError("minio unreachable")
+
+        async def get(self, key: str) -> bytes:
+            raise OSError("minio unreachable")
+
+    vfs = InMemoryVFS()
+    project = await vfs.create_project("Deploy", tenant_id="tenant-a")
+    service = StaticDeploymentService(
+        vfs=vfs,
+        artifacts=ResilientArtifactStore(
+            primary=BrokenStore(), fallback=InMemoryArtifactStore()
+        ),
+        base_url="http://test/api/v1/sites",
+    )
+
+    deployment = await service.deploy(
+        tenant_id="tenant-a", project_id=project.id, expected_version=1
+    )
+
+    assert deployment.status == "published"
+    assert deployment.artifact_durable is False
+
+
+def test_non_development_environment_refuses_unsafe_defaults() -> None:
+    with pytest.raises(RuntimeError, match="AUTH_MODE"):
+        create_app(Settings(app_env="production", llm_provider="demo", event_bus_mode="memory"))
+
+
+def test_unsafe_defaults_require_an_explicit_opt_in() -> None:
+    app = create_app(
+        Settings(
+            app_env="production",
+            llm_provider="demo",
+            event_bus_mode="memory",
+            allow_unsafe_defaults=True,
+        )
+    )
+    assert app.state.authenticator is not None
+
+
+def test_health_reports_dependency_degradation() -> None:
+    app = create_app(Settings(llm_provider="demo", event_bus_mode="memory"))
+    with TestClient(app) as client:
+        assert client.get("/api/v1/health").json() == {"status": "ok", "dependencies": []}
 
 
 def test_platform_http_usage_deployment_and_tenant_contracts() -> None:

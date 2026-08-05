@@ -1,5 +1,4 @@
 import asyncio
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Protocol
@@ -7,6 +6,7 @@ from uuid import uuid4
 
 from atoms_api.core.errors import AtomsError, NotFoundError, VersionConflictError
 from atoms_api.domain.models import DeploymentResponse
+from atoms_api.services.degradation import DegradationLatch
 from atoms_api.services.vfs import InMemoryVFS
 
 PREVIEW_CSP = (
@@ -97,37 +97,95 @@ class MinioArtifactStore:
 
 
 class ResilientArtifactStore:
-    def __init__(self, *, primary: ArtifactStore, fallback: ArtifactStore) -> None:
+    """Keeps deployments working during a storage outage without hiding it."""
+
+    def __init__(
+        self,
+        *,
+        primary: ArtifactStore,
+        fallback: ArtifactStore,
+        retry_after_seconds: float = 30.0,
+    ) -> None:
         self._primary = primary
         self._fallback = fallback
-        self.degraded = False
+        self._latch = DegradationLatch(
+            "MinIO artifact store", retry_after_seconds=retry_after_seconds
+        )
 
-    async def _with_fallback(
-        self,
-        primary_call: Callable[[], Awaitable[bytes]],
-        fallback_call: Callable[[], Awaitable[bytes]],
-    ) -> bytes:
-        if not self.degraded:
-            try:
-                return await primary_call()
-            except Exception:  # noqa: BLE001 - storage outage must preserve local development
-                self.degraded = True
-        return await fallback_call()
+    @property
+    def degraded(self) -> bool:
+        return self._latch.degraded
+
+    def status(self) -> dict[str, object]:
+        return self._latch.status()
 
     async def put(self, key: str, content: bytes) -> None:
         await self._fallback.put(key, content)
-        if self.degraded:
+        if not self._latch.should_try_primary():
             return
         try:
             await self._primary.put(key, content)
-        except Exception:  # noqa: BLE001 - storage outage must preserve local development
-            self.degraded = True
+        except Exception as error:  # noqa: BLE001 - storage outage must preserve local development
+            self._latch.record_failure(error)
+            return
+        self._latch.record_success()
 
     async def get(self, key: str) -> bytes:
-        return await self._with_fallback(
-            lambda: self._primary.get(key),
-            lambda: self._fallback.get(key),
-        )
+        if self._latch.should_try_primary():
+            try:
+                content = await self._primary.get(key)
+            except NotFoundError:
+                # A missing object is an answer, not an outage.
+                raise
+            except Exception as error:  # noqa: BLE001 - storage outage must preserve local development
+                self._latch.record_failure(error)
+            else:
+                self._latch.record_success()
+                return content
+        return await self._fallback.get(key)
+
+
+def artifact_store_degraded(store: ArtifactStore) -> bool:
+    return bool(getattr(store, "degraded", False))
+
+
+class DeploymentRepository(Protocol):
+    async def save(self, slug: str, deployment: DeploymentResponse) -> None: ...
+
+    async def list_for_tenant(self, tenant_id: str) -> list[DeploymentResponse]: ...
+
+    async def get_by_slug(self, slug: str) -> DeploymentResponse: ...
+
+
+class InMemoryDeploymentRepository:
+    """Development default; published slugs disappear when the process restarts."""
+
+    def __init__(self) -> None:
+        self._deployments: dict[str, DeploymentResponse] = {}
+        self._lock = asyncio.Lock()
+
+    async def save(self, slug: str, deployment: DeploymentResponse) -> None:
+        async with self._lock:
+            self._deployments[slug] = deployment
+
+    async def list_for_tenant(self, tenant_id: str) -> list[DeploymentResponse]:
+        async with self._lock:
+            return [
+                item.model_copy(deep=True)
+                for item in sorted(
+                    self._deployments.values(),
+                    key=lambda record: record.created_at,
+                    reverse=True,
+                )
+                if item.tenant_id == tenant_id
+            ]
+
+    async def get_by_slug(self, slug: str) -> DeploymentResponse:
+        async with self._lock:
+            try:
+                return self._deployments[slug].model_copy(deep=True)
+            except KeyError as error:
+                raise NotFoundError("Deployment not found") from error
 
 
 class StaticDeploymentService:
@@ -139,14 +197,14 @@ class StaticDeploymentService:
         vfs: InMemoryVFS,
         artifacts: ArtifactStore,
         base_url: str,
+        repository: DeploymentRepository | None = None,
         max_artifact_bytes: int = 2_000_000,
     ) -> None:
         self._vfs = vfs
         self._artifacts = artifacts
         self._base_url = base_url.rstrip("/")
         self._max_artifact_bytes = max_artifact_bytes
-        self._deployments: dict[str, DeploymentResponse] = {}
-        self._lock = asyncio.Lock()
+        self._repository = repository or InMemoryDeploymentRepository()
 
     async def deploy(
         self, *, tenant_id: str, project_id: str, expected_version: int
@@ -173,33 +231,22 @@ class StaticDeploymentService:
             project_id=project.id,
             project_version=project.version,
             status="published",
+            artifact_durable=not artifact_store_degraded(self._artifacts),
             domain=f"{slug}.atoms.local",
             url=f"{self._base_url}/{slug}",
             artifact_key=artifact_key,
             created_at=datetime.now(UTC),
         )
-        async with self._lock:
-            self._deployments[slug] = deployment
+        await self._repository.save(slug, deployment)
         return deployment.model_copy(deep=True)
 
     async def list_deployments(self, tenant_id: str) -> list[DeploymentResponse]:
-        async with self._lock:
-            return [
-                item.model_copy(deep=True)
-                for item in sorted(
-                    self._deployments.values(), key=lambda record: record.created_at, reverse=True
-                )
-                if item.tenant_id == tenant_id
-            ]
+        return await self._repository.list_for_tenant(tenant_id)
 
     async def get_public_artifact(self, slug: str) -> tuple[DeploymentResponse, bytes]:
-        async with self._lock:
-            try:
-                deployment = self._deployments[slug]
-            except KeyError as error:
-                raise NotFoundError("Deployment not found") from error
+        deployment = await self._repository.get_by_slug(slug)
         content = await self._artifacts.get(deployment.artifact_key)
-        return deployment.model_copy(deep=True), content
+        return deployment, content
 
     @staticmethod
     def _build_html(files: dict[str, str]) -> str:

@@ -47,6 +47,8 @@ export type AgentTask = {
   dependencies: string[]
   status: TaskStatus
   result?: string | null
+  started_at?: string | null
+  completed_at?: string | null
 }
 
 export type ConversationMessage = {
@@ -64,6 +66,7 @@ export type ConversationRecord = {
   id: string
   tenant_id: string
   title: string
+  project_id?: string | null
   messages: ConversationRecordMessage[]
   created_at: string
   updated_at: string
@@ -105,6 +108,7 @@ export type Deployment = {
   project_id: string
   project_version: number
   status: 'published' | 'failed'
+  artifact_durable?: boolean
   domain: string
   url: string
   artifact_key: string

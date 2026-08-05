@@ -12,6 +12,11 @@ router = APIRouter(prefix="/agent", tags=["agent"])
 async def chat(
     payload: ChatRequest, request: Request, principal: CurrentPrincipal
 ) -> StreamingResponse:
+    # Resolve the project before the stream starts; raising inside the generator would
+    # abort an already-committed response and surface to the browser as a network error.
+    await request.app.state.vfs.get_project(
+        payload.project_id, tenant_id=principal.tenant_id
+    )
     return StreamingResponse(
         request.app.state.agent.stream_chat(
             payload.project_id,
@@ -37,6 +42,9 @@ async def roles() -> list[dict[str, object]]:
 async def team(
     payload: TeamRunRequest, request: Request, principal: CurrentPrincipal
 ) -> StreamingResponse:
+    await request.app.state.vfs.get_project(
+        payload.project_id, tenant_id=principal.tenant_id
+    )
     return StreamingResponse(
         request.app.state.team.stream_run(
             payload.project_id,

@@ -55,22 +55,55 @@ function AgentAvatar({ role, compact = false }: { role: AgentRole; compact?: boo
   )
 }
 
+const formatDuration = (ms: number) =>
+  ms < 1000
+    ? `${ms}ms`
+    : ms < 60_000
+      ? `${(ms / 1000).toFixed(1)}s`
+      : `${Math.floor(ms / 60_000)}m${Math.round((ms % 60_000) / 1000)}s`
+
+// The API stamps started_at/completed_at on every task transition; a running task is
+// measured against the caller's clock tick so the elapsed time stays live.
+const taskDuration = (task: AgentTask, now: number): number | null => {
+  if (!task.started_at) return null
+  const start = Date.parse(task.started_at)
+  const end = task.completed_at ? Date.parse(task.completed_at) : now
+  const elapsed = end - start
+  return Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null
+}
+
+// Specialists can overlap in the DAG, so the run total is wall-clock span, not a sum.
+const runDuration = (tasks: AgentTask[], now: number): number | null => {
+  const starts = tasks.map((task) => task.started_at).filter((value): value is string => Boolean(value)).map(Date.parse)
+  if (!starts.length) return null
+  const start = Math.min(...starts)
+  const end = tasks.every((task) => task.completed_at)
+    ? Math.max(...tasks.map((task) => Date.parse(task.completed_at as string)))
+    : now
+  const elapsed = end - start
+  return Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null
+}
+
 export function AgentPanel({
   projectId,
+  active = true,
   initialMessages = [],
   initialPrompt,
   onInitialPromptConsumed,
   onConversationChange,
   onApply,
   onOverviewChange,
+  onStreamingChange,
 }: {
   projectId: string
+  active?: boolean
   initialMessages?: ConversationRecordMessage[]
   initialPrompt?: string
   onInitialPromptConsumed?: () => void
   onConversationChange?: (messages: ConversationRecordMessage[]) => void
   onApply: (patch: Patch) => Promise<void>
   onOverviewChange?: (overview: AgentOverview) => void
+  onStreamingChange?: (streaming: boolean) => void
 }) {
   const welcomeTurn = useRef(id()).current
   const [mode, setMode] = useState<Mode>('team')
@@ -103,6 +136,7 @@ export function AgentPanel({
   const [applyError, setApplyError] = useState<string | null>(null)
   const [imported, setImported] = useState<{ name: string; context: string } | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
   const activeTurn = useRef<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const scrollAnchor = useRef<HTMLDivElement>(null)
@@ -111,6 +145,9 @@ export function AgentPanel({
   const pendingPatchRef = useRef<Patch | null>(null)
   const initialPromptSent = useRef(false)
   const messageTimestamps = useRef(new Map(initialMessages.map((message) => [message.id, message.created_at])))
+  const persistedSignature = useRef<string | null>(
+    JSON.stringify(initialMessages.map((message) => [message.id, message.role, message.content, message.agent_role ?? null])),
+  )
   const deltaBuffer = useRef(new Map<string, { turnId: string; taskId: string; role: AgentRole; kind: Message['kind']; content: string }>())
   const flushTimer = useRef<number | null>(null)
 
@@ -130,12 +167,13 @@ export function AgentPanel({
   }, [tasks])
 
   useEffect(() => {
+    if (!active) return
     onOverviewChange?.({
       statuses: roleStatus,
       completedTasks: tasks.filter((task) => task.status === 'completed').length,
       totalTasks: tasks.length,
     })
-  }, [onOverviewChange, roleStatus, tasks])
+  }, [active, onOverviewChange, roleStatus, tasks])
 
   useEffect(() => {
     if (!onConversationChange) return
@@ -155,6 +193,11 @@ export function AgentPanel({
           created_at: createdAt,
         }
       })
+    // Reporting an unchanged transcript would bump the conversation's updated_at and
+    // reorder the history sidebar, so merely opening a conversation must stay silent.
+    const signature = JSON.stringify(persisted.map((message) => [message.id, message.role, message.content, message.agent_role]))
+    if (signature === persistedSignature.current) return
+    persistedSignature.current = signature
     onConversationChange(persisted)
   }, [messages, onConversationChange, welcomeTurn])
 
@@ -164,8 +207,22 @@ export function AgentPanel({
   }, [])
 
   useEffect(() => {
+    onStreamingChange?.(streaming)
+  }, [onStreamingChange, streaming])
+
+  useEffect(() => {
+    if (!streaming) {
+      setNow(Date.now())
+      return
+    }
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [streaming])
+
+  useEffect(() => {
+    if (!active) return
     scrollAnchor.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })
-  }, [activity, messages, pendingPatch, tasks])
+  }, [active, activity, messages, pendingPatch, tasks])
 
   const flushDeltas = () => {
     const buffered = [...deltaBuffer.current.values()]
@@ -360,10 +417,14 @@ export function AgentPanel({
     }
   }
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
+  const submitPrompt = () => {
     const value = prompt.trim()
     if (value) void runPrompt(value)
+  }
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    submitPrompt()
   }
 
   useEffect(() => {
@@ -411,21 +472,24 @@ export function AgentPanel({
     if (message.kind === 'process') {
       const alreadyRendered = messages.slice(0, index).some((item) => item.turnId === message.turnId && item.kind === 'process')
       if (alreadyRendered) return null
-      const active = streaming && activeTurn.current === message.turnId
+      const running = streaming && activeTurn.current === message.turnId
       const runTasks = taskRuns[message.turnId] ?? []
       const completed = runTasks.filter((task) => task.status === 'completed').length
-      const steps: AgentTask[] = runTasks.length ? runTasks : [{ id: 'leader_plan', title: 'Route request', role: 'team_leader', dependencies: [], status: active ? 'running' : 'completed' }]
+      const steps: AgentTask[] = runTasks.length ? runTasks : [{ id: 'leader_plan', title: 'Route request', role: 'team_leader', dependencies: [], status: running ? 'running' : 'completed' }]
+      const total = runDuration(steps, now)
       return (
         <details key={`process-${message.turnId}`} className="group mr-2 rounded-xl border border-line/80 bg-black/15">
           <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-[12px] font-medium text-slate-400 hover:text-slate-200">
-            {active ? <LoaderCircle size={14} className="animate-spin text-violet" /> : <CheckCircle2 size={14} className="text-acid" />}
-            <span>{active ? `正在处理 · ${completed}/${steps.length} 步` : `已处理 ${steps.length} 步`}</span>
+            {running ? <LoaderCircle size={14} className="animate-spin text-violet" /> : <CheckCircle2 size={14} className="text-acid" />}
+            <span>{running ? `正在处理 · ${completed}/${steps.length} 步` : `已处理 ${steps.length} 步`}</span>
+            {total !== null && <span className="font-mono text-[11px] text-slate-500">共 {formatDuration(total)}</span>}
             <ChevronRight size={14} className="ml-auto transition-transform group-open:rotate-90" />
           </summary>
           <div className="border-t border-line/70 px-3 py-2.5">
             {steps.map((task, stepIndex) => {
               const meta = roleMeta[task.role]
               const StatusIcon = task.status === 'completed' ? CheckCircle2 : task.status === 'failed' ? AlertCircle : Circle
+              const duration = taskDuration(task, now)
               return (
                 <div key={task.id} className="relative flex items-start gap-3 py-2.5">
                   {stepIndex < steps.length - 1 && <span className="absolute left-[13px] top-9 h-[calc(100%-20px)] border-l border-dashed border-line" />}
@@ -434,6 +498,7 @@ export function AgentPanel({
                     <div className="flex items-center gap-2">
                       <span className={`text-[11px] font-semibold ${meta.color}`}>{meta.name}</span>
                       <StatusIcon size={12} className={task.status === 'completed' ? 'text-acid' : task.status === 'failed' ? 'text-red-300' : task.status === 'running' ? 'animate-pulse text-violet' : 'text-slate-600'} />
+                      {duration !== null && <span className="font-mono text-[10px] text-slate-500" title="思考时间">{formatDuration(duration)}</span>}
                     </div>
                     <div className="mt-1 text-[13px] leading-5 text-slate-400">{taskLabels[task.id] ?? task.title}</div>
                   </div>
@@ -513,8 +578,8 @@ export function AgentPanel({
 
       <form onSubmit={submit} className="border-t border-line p-4">
         <div className="rounded-xl border border-line bg-ink p-2.5 focus-within:border-violet/60">
-          <textarea value={prompt} maxLength={17_000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} rows={3} placeholder={mode === 'team' ? 'Describe the outcome; TL will route the work…' : 'Describe a focused code change…'} className="w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-slate-200 outline-none placeholder:text-slate-600" />
-          <div className="flex items-center justify-between px-1"><span className="text-[11px] text-slate-600">Enter to send · Shift+Enter for newline</span><button type={streaming ? 'button' : 'submit'} onClick={streaming ? stop : undefined} disabled={applying || (!streaming && !prompt.trim())} className="grid size-8 place-items-center rounded-lg bg-violet text-white disabled:opacity-30" aria-label={streaming ? 'Stop generation' : 'Send prompt'} title={streaming ? 'Stop generation' : undefined}>{streaming ? <Square size={13} fill="currentColor" /> : <ArrowUp size={16} />}</button></div>
+          <textarea value={prompt} maxLength={17_000} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return; event.preventDefault(); submitPrompt() }} rows={3} placeholder={mode === 'team' ? 'Describe the outcome; TL will route the work…' : 'Describe a focused code change…'} className="w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-slate-200 outline-none placeholder:text-slate-600" />
+          <div className="flex items-center justify-between px-1"><span className="text-[11px] text-slate-600">Enter to send · Shift+Enter for newline</span><button type="button" onClick={() => streaming ? stop() : submitPrompt()} disabled={applying || (!streaming && !prompt.trim())} className="grid size-8 place-items-center rounded-lg bg-violet text-white disabled:opacity-30" aria-label={streaming ? 'Stop generation' : 'Send prompt'} title={streaming ? 'Stop generation' : undefined}>{streaming ? <Square size={13} fill="currentColor" /> : <ArrowUp size={16} />}</button></div>
         </div>
       </form>
     </aside>

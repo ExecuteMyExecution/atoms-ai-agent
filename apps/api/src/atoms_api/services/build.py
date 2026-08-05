@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, datetime
+from typing import Protocol
 from uuid import uuid4
 
 from atoms_api.core.errors import VersionConflictError
@@ -8,12 +9,43 @@ from atoms_api.services.runner import RunnerClient
 from atoms_api.services.vfs import InMemoryVFS
 
 
+class BuildRepository(Protocol):
+    async def insert(self, build: BuildResponse) -> None: ...
+
+    async def list_for_tenant(self, tenant_id: str, limit: int) -> list[BuildResponse]: ...
+
+
+class InMemoryBuildRepository:
+    def __init__(self, *, max_records: int = 500) -> None:
+        self._builds: list[BuildResponse] = []
+        self._max_records = max_records
+        self._lock = asyncio.Lock()
+
+    async def insert(self, build: BuildResponse) -> None:
+        async with self._lock:
+            self._builds.append(build)
+            # Development mode keeps only recent history instead of growing forever.
+            del self._builds[: max(0, len(self._builds) - self._max_records)]
+
+    async def list_for_tenant(self, tenant_id: str, limit: int) -> list[BuildResponse]:
+        async with self._lock:
+            matching = [item for item in reversed(self._builds) if item.tenant_id == tenant_id]
+            return [item.model_copy(deep=True) for item in matching[:limit]]
+
+
 class BuildService:
-    def __init__(self, *, vfs: InMemoryVFS, runner: RunnerClient) -> None:
+    def __init__(
+        self,
+        *,
+        vfs: InMemoryVFS,
+        runner: RunnerClient,
+        repository: BuildRepository | None = None,
+        page_size: int = 200,
+    ) -> None:
         self._vfs = vfs
         self._runner = runner
-        self._builds: list[BuildResponse] = []
-        self._lock = asyncio.Lock()
+        self._repository = repository or InMemoryBuildRepository()
+        self._page_size = page_size
 
     async def build(
         self,
@@ -45,14 +77,8 @@ class BuildService:
             duration_ms=execution.duration_ms,
             created_at=datetime.now(UTC),
         )
-        async with self._lock:
-            self._builds.append(build)
+        await self._repository.insert(build)
         return build.model_copy(deep=True)
 
     async def list_builds(self, tenant_id: str) -> list[BuildResponse]:
-        async with self._lock:
-            return [
-                item.model_copy(deep=True)
-                for item in reversed(self._builds)
-                if item.tenant_id == tenant_id
-            ]
+        return await self._repository.list_for_tenant(tenant_id, self._page_size)

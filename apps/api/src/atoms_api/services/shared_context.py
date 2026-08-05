@@ -58,6 +58,10 @@ class SharedContextStore:
             run = self._get(run_id)
             task = run.tasks[task_id]
             task.status = status
+            if status is TaskStatus.RUNNING:
+                task.started_at = datetime.now(UTC)
+            elif status in (TaskStatus.COMPLETED, TaskStatus.FAILED):
+                task.completed_at = datetime.now(UTC)
             if result is not None:
                 task.result = result
             return task.model_copy(deep=True)

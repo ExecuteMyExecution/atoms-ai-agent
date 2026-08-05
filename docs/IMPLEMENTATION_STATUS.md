@@ -11,7 +11,8 @@
 - **安全优先于任意执行。** 当前只在无同源权限的 iframe 中运行 HTML/CSS/JavaScript，并注入严格 CSP；在独立沙箱具备资源、网络和生命周期限制前，不在 API 进程执行用户命令或安装依赖。
 - **增量补丁优先于全量覆写。** Agent 只能提交带 `base_version` 的类型化操作；替换操作必须携带唯一旧片段。补丁按事务应用，每次成功修改生成不可变快照，可回滚且不会破坏历史。
 - **同步交互与内部事件分层。** 浏览器通过 SSE 接收流式结果；Agent 生命周期事件通过租户隔离的 Redis Pub/Sub 频道传播。Redis 不可用时可降级为进程内事件总线，便于本地开发，但该降级不提供跨实例一致性。
-- **先提供端到端适配器，再做持久化。** VFS、共享上下文、部署记录和 Token 记录当前以进程内实现为主；对话历史已通过带原子替换的 JSON 存储落到具名卷，制品已落到 MinIO；Supabase schema、RLS、JWT 验证已就位，尚未把所有 repository 切换到持久化实现。
+- **先提供端到端适配器，再做持久化。** 这一步已完成：项目、文件、快照、对话、Token 用量、部署 slug、Agent 运行上下文、构建记录与后台修复任务都通过 `PERSISTENCE_MODE=postgres` 落到 PostgreSQL，schema 由 API 自有的 `SCHEMA_SQL` 在启动时幂等创建。内存实现保留为 `memory` 模式，仅用于快速试跑与单元测试。Supabase schema/RLS/JWT 验证仍然就位，用于后续托管路径。
+- **中断如实关闭，而非假装续跑。** 团队运行与修复任务的执行体活在进程内，无法跨重启续跑。启动时把仍处于运行中的记录标记为失败并给出可重新提交的原因，而不是让状态永远停在 `running`。真正的续跑需要带租约的队列与幂等步骤重放。
 - **先完成单机生产闭环，再按负载拆分运行时。** Web、FastAPI、PostgreSQL、Redis、MinIO 与 Caddy 已部署到阿里云单机环境，并通过 GitHub Actions 执行测试、不可变版本发布、健康检查与失败回滚。该环境仍是生产测试基础，不等同于已完成高可用、备份和安全审计的商用平台。
 
 ## 当前完成程度
@@ -19,18 +20,18 @@
 | 范围 | 状态 | 当前能力与边界 |
 | --- | --- | --- |
 | 项目骨架与本地环境 | 已完成 | Monorepo、FastAPI、React/Vite、PostgreSQL、Redis、MinIO、Docker Compose 和测试入口已建立。 |
-| 单 Agent 与代码生成 | MVP 完成 | 支持 SSE、Demo Provider、OpenAI Responses 与 DeepSeek Chat Completions 流式适配器，以及结构化增量补丁；Claude、Gemini 和统一网关尚未完成。 |
-| VFS 与版本管理 | MVP 完成 | 文件创建、读取、替换、删除、乐观锁、事务补丁、快照与回滚已实现；项目数据仍保存在进程内，仅对话历史落盘到 JSON 卷。 |
-| Web IDE | MVP 完成 | 对话区、文件树、Monaco、代码与页面按需侧栏、iframe 实时预览已实现；Verify 以后台任务触发隔离验证，可轮询、取消并在 xterm.js 中显示状态与修复轮次，但终端尚未连接交互式 PTY。 |
+| 单 Agent 与代码生成 | MVP 完成 | 支持 SSE、Demo Provider、OpenAI Responses 与 DeepSeek Chat Completions 流式适配器，以及结构化增量补丁；模型流有首 token 与 token 间隔双重超时，失败只回策划过的文案；Claude、Gemini 和统一网关尚未完成。 |
+| VFS 与版本管理 | 基础完成 | 文件创建、读取、替换、删除、乐观锁、事务补丁、快照与回滚已实现；`postgres` 模式下项目、文件与快照落库，补丁应用取行锁保证跨 worker 一致。 |
+| Web IDE | MVP 完成 | 对话区、文件树、Monaco（按需加载）、代码与页面按需侧栏、iframe 实时预览已实现；侧边栏可折叠，工作区面板状态按对话记忆，Agent 过程卡片显示单 agent 与总思考耗时。Verify 以后台任务触发隔离验证，可轮询、取消并在 xterm.js 中显示状态与修复轮次，但终端尚未连接交互式 PTY。 |
 | 多 Agent 协作 | 基础完成 | Team Leader、Product Manager、Architect、UI/UX Designer、Engineer、QA Engineer 六角色已实现；Team Leader 先路由再由 `routed_team_dag` 生成最小合法依赖图，纯咨询请求可只执行路由，LangGraph 执行、依赖校验、共享上下文及 Redis 事件均已就位。 |
-| 对话工作区 | MVP 完成 | ChatGPT 风格首页、对话列表、按首条用户消息自动生成标题、消息增量保存已实现；对话按租户隔离并以 JSON 文件持久化。侧栏删除需二次确认，删除当前对话会退回首页。尚未迁到数据库，也没有跨实例共享。 |
-| 错误恢复 | 基础闭环完成 | Runner 返回结构化退出码、stdout/stderr 和超时状态；失败可触发 Engineer 增量补丁与 VFS 快照，API 允许 1–3 次尝试（Web 默认提交 2 次）。后台执行、状态查询和人工取消已完成，取消会传播到沙箱；策略化回滚、跨进程队列和持久化历史尚未完成。 |
-| Supabase BaaS | 基础完成 | 租户、成员、项目、文件、快照、运行、部署、用量表及 RLS migration 已提供，JWT/JWKS 验证已实现；生产 repository、前端登录和完整 Storage 流程未接通。 |
-| 多租户与用量 | 基础完成 | API 上下文带租户，跨租户查询隐藏资源存在性；Token 估算、月度额度和流式过程校验已实现，但记录仍在内存，尚未对账供应商精确用量。 |
-| 静态发布 | MVP 完成 | 版本守卫、2 MB 产物上限、内联内容闭合标签转义、严格 CSP 和 MinIO 制品写入已实现。两处边界需注意：slug→部署记录的索引是进程内 dict，重启后即使 MinIO 中产物仍在也会 404；`ResilientArtifactStore` 在 MinIO 首次写入失败后把 `degraded` 永久置真，此后只写内存且不打日志、不重试、不恢复，而 `/deployments` 仍显示 `published`。 |
+| 对话工作区 | 基础完成 | ChatGPT 风格首页、对话列表、按首条用户消息自动生成标题、消息增量保存已实现；每个对话绑定独立 project，切换对话不中断后台运行，侧边栏显示运行中指示。对话按租户隔离并落 `atoms_conversations`；首次切到 postgres 时自动导入旧 JSON 历史。尚未做跨实例的运行协调。 |
+| 错误恢复 | 基础闭环完成 | Runner 返回结构化退出码、stdout/stderr 和超时状态；失败可触发 Engineer 增量补丁与 VFS 快照，API 允许 1–3 次尝试（Web 默认提交 2 次）。后台执行、状态查询、人工取消与取消传播已完成，任务与构建记录落库，重启时中断任务如实置为失败；策略化回滚与跨进程队列续跑尚未完成。 |
+| Supabase BaaS | 基础完成 | 租户、成员、项目、文件、快照、运行、部署、用量表及 RLS migration 已提供，JWT/JWKS 验证已实现；当前运行时用的是 API 自有 schema（不依赖 `auth.users`），前端登录与托管 Storage 流程未接通。 |
+| 多租户与用量 | 基础完成 | API 上下文带租户，跨租户查询隐藏资源存在性；Token 估算、月度额度和流式过程校验已实现，用量落 `atoms_token_usage` 后配额跨重启有效，但尚未与供应商精确用量对账。 |
+| 静态发布 | MVP 完成 | 版本守卫、2 MB 产物上限、内联内容闭合标签转义、严格 CSP 和 MinIO 制品写入已实现；slug 索引落库后重启仍可访问，制品只写到内存 fallback 时通过 `artifact_durable: false` 与 `/health` 暴露真实状态。 |
 | 部署 | 单机生产基础完成 | `yctggdi.cn` 已接入 Caddy 自动 HTTPS；GitHub Actions 支持测试、构建、SSH 版本发布、健康检查与失败回滚。尚无预览环境、隔离构建 worker、多节点发布和 Kubernetes。 |
 | 隔离 Runner | 开发基础完成 | 已有独立认证服务、路径/大小/程序策略、非 root Docker 沙箱、无网络、只读根、临时卷、资源限制和超时回收；默认关闭，生产级 seccomp/AppArmor、签名镜像、独立节点与安全审计未完成。 |
-| 生产运维 | 单机基础完成 | Docker Compose 服务、内部网络、持久卷、受限部署账号和串行 CI/CD 已完成；集中日志/指标/追踪、异地备份恢复、密钥轮换、审计、SLO、自动扩缩容与 Kubernetes 尚未落地。 |
+| 生产运维 | 单机基础完成 | Docker Compose 服务、内部网络、持久卷、受限部署账号和串行 CI/CD 已完成；结构化 JSON 日志、请求 id 透传、依赖降级上报与非 development 环境的配置硬校验已落地。集中日志收集/指标/追踪、异地备份恢复、密钥轮换、审计、SLO、自动扩缩容与 Kubernetes 尚未落地。 |
 
 当前版本适合用于验证产品交互、Agent 编排和代码变更模型；不应直接用于执行不受信任代码或承载生产用户数据。
 
@@ -39,16 +40,17 @@
 ### P0：先消除上线阻塞项
 
 1. **生产化 Runner/Builder。** 当前开发 Runner 已实现主要运行限制；下一步增加 seccomp/AppArmor、签名镜像摘要、独立构建节点、出站代理、完整审计与逃逸对抗测试。它仍是最高优先级。
-2. **持久化与身份闭环。** 将 VFS、快照、Agent run、部署和用量 repository 切换到 PostgreSQL/Supabase；部署 slug 索引必须一并落库，否则重启即 404。同时给 `ResilientArtifactStore` 的降级加上日志、告警、重试恢复，并让 `/deployments` 暴露真实的降级状态而不是一律 `published`。补齐前端登录、租户选择、服务端 RLS 验证、备份与恢复测试。
-3. **统一 LLM 网关。** 在现有 OpenAI 与 DeepSeek 适配器之上增加 Claude、Gemini，统一流式事件、超时、重试、限流、模型路由、密钥管理、精确 Token 对账和成本上限。
-4. **生产化自动修复。** 当前进程内后台任务已支持状态查询与取消，并保留每轮构建、补丁和快照；下一步增加持久化队列、重启恢复、重复补丁检测、策略化回滚、持久化历史与人工审批点。
+2. **身份闭环。** 持久化部分已完成（见"关键取舍"）；剩余的是补齐前端登录、租户选择、服务端 RLS 验证，以及备份与恢复演练。当前 `AUTH_MODE=development` 在非 development 环境会拒绝启动，除非显式设置 `ALLOW_UNSAFE_DEFAULTS=true`。
+3. **统一 LLM 网关。** 显式超时与重试上限已就位；下一步在 OpenAI 与 DeepSeek 之上增加 Claude、Gemini，统一限流、模型路由、密钥管理、精确 Token 对账和成本上限。
+4. **任务续跑。** 当前重启只做"如实关闭"：中断的运行与修复任务被标记为失败并提示重新提交。真正的续跑需要持久化队列（带租约）、幂等步骤重放、重复补丁检测、策略化回滚与人工审批点。
 
 ### P1：形成可运营的平台
 
 1. 在现有 GitHub Actions 单机发布、回滚、域名和证书基础上增加独立预览环境、数据库迁移门禁、制品签名与发布审批。
-2. 将共享上下文和任务状态持久化，增加幂等任务、失败重试、断点续跑与跨实例事件可靠性。
-3. 建立可观测性与质量评估：结构化日志、Trace、指标、告警、Agent 成功率、回归样例和模型评测集。
+2. 跨实例事件可靠性与运行协调：运行上下文已落库，但多副本下的任务归属、幂等重试与断点续跑仍未实现。
+3. 可观测性下一层：结构化日志、请求 id 与依赖降级上报已完成；仍缺 Trace、指标、告警、Agent 成功率、回归样例和模型评测集。
 4. 完善组织级 RBAC、项目协作、配额、账单、管理员审计和数据导出/删除能力。
+5. 前端工程质量：`App.tsx` 按领域拆分为 hooks，并先引入组件级测试作为回归保护。
 
 ### P2：规模化与生态
 

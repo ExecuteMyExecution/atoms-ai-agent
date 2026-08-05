@@ -1,11 +1,15 @@
 import json
+import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
+from atoms_api.core.errors import client_safe_message, error_code
 from atoms_api.domain.models import ConversationTurn, PatchRequest
 from atoms_api.services.llm import ENGINEER_PROMPT, SYSTEM_PROMPT, LLMProvider
 from atoms_api.services.patch_parser import parse_patch_proposal
 from atoms_api.services.vfs import DEFAULT_TENANT_ID, InMemoryVFS
+
+logger = logging.getLogger("atoms.agent")
 
 
 def encode_sse(event: str, data: dict[str, object]) -> str:
@@ -101,8 +105,16 @@ class AgentService:
             if patch:
                 yield encode_sse("patch.proposed", patch.model_dump(mode="json"))
             yield encode_sse("stream.done", {"has_patch": patch is not None})
-        except Exception as error:  # noqa: BLE001 - provider failures must become terminal SSE events
+        except Exception as error:
+            # A provider failure must reach the browser as a terminal SSE event.
+            logger.exception(
+                "single agent stream failed",
+                extra={"project_id": project.id, "tenant_id": tenant_id},
+            )
             yield encode_sse(
                 "stream.error",
-                {"code": "provider_error", "message": str(error) or "LLM provider failed"},
+                {
+                    "code": error_code(error, fallback="provider_error"),
+                    "message": client_safe_message(error),
+                },
             )

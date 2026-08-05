@@ -31,7 +31,9 @@ class ConversationStore:
                 reverse=True,
             )
 
-    async def create(self, title: str, *, tenant_id: str) -> ConversationResponse:
+    async def create(
+        self, title: str, *, tenant_id: str, project_id: str | None = None
+    ) -> ConversationResponse:
         async with self._lock:
             await self._load()
             now = datetime.now(UTC)
@@ -39,6 +41,7 @@ class ConversationStore:
                 id=uuid4().hex,
                 tenant_id=tenant_id,
                 title=title,
+                project_id=project_id,
                 messages=[],
                 created_at=now,
                 updated_at=now,
@@ -59,17 +62,19 @@ class ConversationStore:
         tenant_id: str,
         title: str,
         messages: list[ConversationMessageRecord],
+        project_id: str | None = None,
     ) -> ConversationResponse:
         async with self._lock:
             await self._load()
             current = self._owned(conversation_id, tenant_id)
-            updated = current.model_copy(
-                update={
-                    "title": title,
-                    "messages": [message.model_copy(deep=True) for message in messages],
-                    "updated_at": datetime.now(UTC),
-                }
-            )
+            changes: dict[str, object] = {
+                "title": title,
+                "messages": [message.model_copy(deep=True) for message in messages],
+                "updated_at": datetime.now(UTC),
+            }
+            if project_id is not None:
+                changes["project_id"] = project_id
+            updated = current.model_copy(update=changes)
             self._items[conversation_id] = updated
             await self._save()
             return updated.model_copy(deep=True)

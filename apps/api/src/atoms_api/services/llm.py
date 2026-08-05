@@ -1,11 +1,55 @@
 import asyncio
+import logging
 import re
 from collections.abc import AsyncIterator
 from typing import Any, Protocol
 
+from atoms_api.core.errors import UpstreamTimeoutError
+
+logger = logging.getLogger("atoms.llm")
+
 
 class LLMProvider(Protocol):
     async def stream(self, *, prompt: str, context: dict[str, Any]) -> AsyncIterator[str]: ...
+
+
+class TimeBoundedProvider:
+    """Aborts a stalled provider stream instead of holding the request open.
+
+    The OpenAI SDK's own default is a 600s request timeout, which for an interactive SSE
+    stream is indistinguishable from a hang. This wrapper bounds both the wait for the
+    first token and the gap between tokens.
+    """
+
+    def __init__(
+        self,
+        provider: LLMProvider,
+        *,
+        first_token_timeout: float = 60.0,
+        idle_timeout: float = 45.0,
+    ) -> None:
+        self._provider = provider
+        self._first_token_timeout = first_token_timeout
+        self._idle_timeout = idle_timeout
+
+    async def stream(self, *, prompt: str, context: dict[str, Any]) -> AsyncIterator[str]:
+        iterator = self._provider.stream(prompt=prompt, context=context).__aiter__()
+        timeout = self._first_token_timeout
+        while True:
+            try:
+                chunk = await asyncio.wait_for(iterator.__anext__(), timeout=timeout)
+            except StopAsyncIteration:
+                return
+            except TimeoutError as error:
+                logger.warning(
+                    "model stream timed out",
+                    extra={"timeout_seconds": timeout, "role": context.get("role")},
+                )
+                raise UpstreamTimeoutError(
+                    f"The model provider sent no output for {timeout:.0f}s"
+                ) from error
+            timeout = self._idle_timeout
+            yield chunk
 
 
 class DemoProvider:
@@ -66,10 +110,19 @@ class DemoProvider:
 
 
 class OpenAIResponsesProvider:
-    def __init__(self, *, api_key: str, model: str) -> None:
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model: str,
+        request_timeout: float = 60.0,
+        max_retries: int = 2,
+    ) -> None:
         from openai import AsyncOpenAI
 
-        self._client = AsyncOpenAI(api_key=api_key)
+        self._client = AsyncOpenAI(
+            api_key=api_key, timeout=request_timeout, max_retries=max_retries
+        )
         self._model = model
 
     async def stream(self, *, prompt: str, context: dict[str, Any]) -> AsyncIterator[str]:
@@ -97,11 +150,18 @@ class DeepSeekChatProvider:
         model: str,
         base_url: str = "https://api.deepseek.com",
         client: Any | None = None,
+        request_timeout: float = 60.0,
+        max_retries: int = 2,
     ) -> None:
         if client is None:
             from openai import AsyncOpenAI
 
-            client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+            client = AsyncOpenAI(
+                api_key=api_key,
+                base_url=base_url,
+                timeout=request_timeout,
+                max_retries=max_retries,
+            )
         self._client = client
         self._model = model
 

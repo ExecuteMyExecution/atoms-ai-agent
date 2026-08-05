@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from atoms_api.domain.models import AgentRole, AgentTaskResponse, TaskStatus
 from atoms_api.services.event_bus import MemoryEventPublisher, ResilientEventPublisher
 from atoms_api.services.llm import DemoProvider
 from atoms_api.services.shared_context import SharedContextStore
@@ -134,3 +135,28 @@ async def test_event_publisher_degrades_to_memory() -> None:
     await publisher.publish(project_id="p", run_id="r", event="agent.started", data={})
     assert publisher.degraded is True
     assert fallback.events[0]["event"] == "agent.started"
+
+
+@pytest.mark.asyncio
+async def test_task_transitions_are_timestamped_for_thinking_time() -> None:
+    contexts = SharedContextStore()
+    task = AgentTaskResponse(
+        id="leader_plan",
+        title="Route request",
+        role=AgentRole.TEAM_LEADER,
+        dependencies=[],
+    )
+    await contexts.create_run(
+        run_id="run-1",
+        project_id="project-1",
+        user_request="build a page",
+        tasks=[task],
+    )
+
+    running = await contexts.update_task("run-1", "leader_plan", TaskStatus.RUNNING)
+    assert running.started_at is not None
+    assert running.completed_at is None
+
+    completed = await contexts.update_task("run-1", "leader_plan", TaskStatus.COMPLETED)
+    assert completed.completed_at is not None
+    assert completed.completed_at >= running.started_at

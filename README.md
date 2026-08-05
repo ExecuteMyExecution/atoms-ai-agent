@@ -1,6 +1,6 @@
 # Atoms AI Platform — AI Development Workspace
 
-一个可运行、可在线体验的 AI 驱动开发平台。当前版本提供 ChatGPT 风格首页与对话历史、Team Leader 按需选择专家的六角色 LangGraph 协作、增量代码补丁、自动快照/回滚、Monaco Web IDE、xterm.js 状态终端和安全 iframe 预览；平台层已具备租户上下文、Supabase JWT/RLS 基础、Token 配额计量、MinIO 制品适配器以及 PostgreSQL/Redis/MinIO 单机生产基础。
+一个可运行、可在线体验的 AI 驱动开发平台。当前版本提供 ChatGPT 风格首页与对话历史、Team Leader 按需选择专家的六角色 LangGraph 协作、增量代码补丁、自动快照/回滚、Monaco Web IDE、xterm.js 状态终端和安全 iframe 预览；每个对话拥有独立工作区，后台运行的对话在切换后继续流式输出。平台层已具备租户上下文、Supabase JWT/RLS 基础、Token 配额计量、MinIO 制品适配器，以及把项目、快照、对话、用量、运行、构建与修复任务全部落到 PostgreSQL 的持久化实现、结构化日志与依赖降级可观测。
 
 公开生产测试地址为 [https://yctggdi.cn](https://yctggdi.cn)。项目的真实能力边界见 [实现说明与路线图](docs/IMPLEMENTATION_STATUS.md)，数据流与安全边界见 [ARCHITECTURE.md](./ARCHITECTURE.md)，部署与回滚流程见 [生产部署文档](docs/PRODUCTION_DEPLOYMENT.md)。
 
@@ -14,18 +14,19 @@
 │   ├── api
 │   │   ├── src/atoms_api
 │   │   │   ├── api/routes          # Projects / Conversations / Agent SSE / Usage / Deployments / Builds / Repairs / health
-│   │   │   ├── core               # 配置和错误模型
+│   │   │   ├── core               # 配置校验、错误模型、结构化日志与请求上下文
 │   │   │   ├── domain             # Patch、Project、Snapshot、Conversation 契约
 │   │   │   ├── services           # LangGraph 团队、DAG 路由、对话、事件总线、计量、部署、Runner、VFS
-│   │   │   └── main.py            # 组合根
+│   │   │   │                      # db.py 与 *_postgres.py 为 PostgreSQL 适配器，degradation.py 为降级闩锁
+│   │   │   └── main.py            # 组合根：按 PERSISTENCE_MODE 选择内存或 PostgreSQL 实现
 │   │   ├── tests
 │   │   ├── Dockerfile
 │   │   └── pyproject.toml
 │   ├── runner                       # 独立隔离执行控制面
 │   └── web
 │       ├── src
-│       │   ├── components          # ChatHome / History / Monaco / FileTree / Agent / Preview / Terminal
-│       │   ├── lib                 # API、SSE、对话导入导出、preview compiler、修复轮询
+│       │   ├── components          # ChatHome / History / MonacoEditor（懒加载）/ FileTree / Agent / Preview / Terminal
+│       │   ├── lib                 # API、SSE、对话导入导出、preview compiler、修复轮询、面板 LRU
 │       │   ├── state               # 项目状态与增量保存
 │       │   └── App.tsx
 │       ├── Dockerfile
@@ -47,7 +48,7 @@
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| `GET` | `/api/v1/health` | 健康检查 |
+| `GET` | `/api/v1/health` | 健康检查；返回 `status: "ok"｜"degraded"` 与各依赖的 `degraded_since`、`last_error` |
 | `POST` | `/api/v1/projects` | 创建带默认文件的项目 |
 | `GET` | `/api/v1/projects` | 查询当前租户项目列表 |
 | `GET` | `/api/v1/projects/{id}` | 读取项目、版本和文件 |
@@ -56,7 +57,7 @@
 | `GET` | `/api/v1/projects/{id}/snapshots` | 查询版本快照 |
 | `POST` | `/api/v1/projects/{id}/snapshots/{snapshot}/rollback` | 以新版本回滚 |
 | `GET` | `/api/v1/conversations` | 查询当前租户对话列表 |
-| `POST` | `/api/v1/conversations` | 新建对话 |
+| `POST` | `/api/v1/conversations` | 新建对话，可绑定独立工作区 `project_id` |
 | `GET` | `/api/v1/conversations/{id}` | 读取单个对话及消息 |
 | `PUT` | `/api/v1/conversations/{id}` | 覆盖对话标题与消息 |
 | `DELETE` | `/api/v1/conversations/{id}` | 删除对话 |
@@ -105,7 +106,21 @@ DEEPSEEK_MODEL=deepseek-v4-pro
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 ```
 
-模型字符串是配置项，可按账户实际可用模型调整。密钥只进入 API 容器，不会下发给浏览器。
+模型字符串是配置项，可按账户实际可用模型调整。密钥只进入 API 容器，不会下发给浏览器。模型调用有显式超时：首个 token 60 秒、token 间隔 45 秒无输出即中止并返回 `504 upstream_timeout`，取代 SDK 默认的 600 秒。
+
+Compose 默认 `PERSISTENCE_MODE=postgres`，项目、快照、对话、用量、运行与构建记录都落到 compose 内的 PostgreSQL；schema 在启动时幂等创建。设 `PERSISTENCE_MODE=memory` 可退回纯内存模式（重启丢数据），仅适合快速试跑。首次切到 postgres 时，若旧的 `CONVERSATION_STORE_PATH` JSON 文件存在且对话表为空，历史对话会被自动导入。
+
+## 环境与安全约束
+
+`APP_ENV` 不为 `development` 时，以下任一开发默认值都会让 API **拒绝启动**，而不是静默以不安全状态对外服务：
+
+- `AUTH_MODE` 不是 `supabase`（否则任何请求都会被当作同一个开发租户接受）
+- 配了 `RUNNER_URL` 但 `RUNNER_SHARED_TOKEN` 仍是仓库里公开的开发值
+- `ARTIFACT_STORE_MODE=minio` 但 `S3_SECRET_KEY` 仍是公开的开发值
+- `CORS_ORIGINS` 含通配符
+- `PERSISTENCE_MODE` 不是 `postgres`
+
+公开演示环境确实需要开放租户，因此保留了显式逃生阀 `ALLOW_UNSAFE_DEFAULTS=true`：启动时把每条命中项打成 warning 日志后继续运行。设计意图是不安全状态只能被显式选择，不能靠"忘记配置"进入。
 
 ## 不使用 Docker 的开发方式
 
@@ -136,25 +151,41 @@ pnpm --dir apps/web test
 pnpm --dir apps/web build
 ```
 
-后端测试覆盖 DAG 校验与路由、LangGraph 团队执行、Redis 降级、租户隔离、Token 配额、对话持久化与删除、静态部署、Runner 策略、事务补丁、版本冲突、快照恢复、后台修复任务取消和 SSE 契约；前端测试覆盖 CSP 预览组装、最小增量替换计算、对话导入与上下文预算裁剪、对话删除的 204 与错误分支、终端控制字节清洗和修复任务轮询终止条件。
+后端测试覆盖 DAG 校验与路由、LangGraph 团队执行、Redis 降级、租户隔离、Token 配额、对话持久化与删除、静态部署、Runner 策略、事务补丁、版本冲突、快照恢复、后台修复任务取消、SSE 契约、模型流超时、错误信息不外泄、请求 id 透传、生产环境拒绝不安全默认值，以及真实 PostgreSQL 上的跨重启存活（项目/快照/发布 slug/配额/对话/运行上下文/构建日志）与中断任务如实关闭；前端测试覆盖 CSP 预览组装、最小增量替换计算、对话导入与上下文预算裁剪、对话删除的 204 与错误分支、终端控制字节清洗、修复任务轮询终止条件和面板 LRU 淘汰规则。
+
+PostgreSQL 集成测试在数据库不可达时会自动 skip，可用 `TEST_DATABASE_URL` 指向其他实例。
 
 `pnpm build:site` 会在 `pnpm build:web` 之后调用 `scripts/build-site.mjs`，产出纯前端演示站点；该产物没有 FastAPI 后端，`/api/*` 统一返回 503。
+
+## 对话与工作区行为
+
+- 每个对话拥有独立 project；对话记录保存 `project_id` 绑定关系。绑定的 project 不存在时（例如 API 重启前的旧记录）会自动重建并回写绑定，而不是报错。
+- 后台运行：切换到其他对话不会中断正在进行的团队运行，已打开的对话面板保持挂载；侧边栏对正在处理的对话显示转圈指示。挂载面板上限 5 个，淘汰时跳过正在运行和当前打开的对话。
+- 工作区面板状态（Code / Page）按对话记忆，切走再切回会恢复。
+- 侧边栏可折叠；折叠状态存在 localStorage 中。
+- Agent 过程卡片显示每个 agent 的思考耗时与本次运行的总耗时（总耗时取墙钟跨度，因为 DAG 中的专家可能并行）。
+- 中文输入法下的回车只用于确认候选词，不会误触发送。
+- Monaco 编辑器按需加载：首屏不下载编辑器，点开 Code 面板时才拉取对应 chunk。
 
 ## 数据与状态边界
 
 | 数据 | 当前实现 |
 | --- | --- |
-| 项目、文件、快照 | 进程内 VFS（`InMemoryVFS`），重启丢失 |
-| 对话历史 | JSON 文件 `CONVERSATION_STORE_PATH`，Compose 中挂载具名卷持久化 |
-| 运行上下文与任务状态 | 进程内 `SharedContextStore` |
-| Agent 生命周期事件 | 租户隔离的 Redis Pub/Sub，不可用时降级为进程内总线 |
-| Token 用量 | 进程内计量器，按月额度限流 |
-| 部署制品字节 | MinIO（`ARTIFACT_STORE_MODE=minio`），首次写入失败后永久降级为只写内存 |
-| 部署 slug 索引 | 进程内 dict（`StaticDeploymentService._deployments`），重启丢失 |
+| 项目、文件、快照 | `PERSISTENCE_MODE=postgres` 时落 PostgreSQL（`atoms_projects` / `atoms_project_files` / `atoms_project_snapshots`），补丁用行锁 + 事务；每个对话拥有独立 project。`memory` 模式仍为进程内 VFS |
+| 对话历史 | `postgres` 模式落 `atoms_conversations`（含 `project_id` 工作区绑定）；`memory` 模式回落到 JSON 文件 `CONVERSATION_STORE_PATH` |
+| 运行上下文与任务状态 | `postgres` 模式落 `atoms_agent_runs`（tasks/messages 为 jsonb，任务状态转换取行锁）；重启时仍为 `running` 的 run 会被判定为中断并置为 `failed` |
+| Agent 生命周期事件 | 租户隔离的 Redis Pub/Sub，不可用时降级为进程内总线，30 秒后自动重探恢复 |
+| Token 用量 | `postgres` 模式落 `atoms_token_usage`，月度额度跨重启有效；`memory` 模式保留精确月度聚合 + 最近 500 条明细 |
+| 部署制品字节 | MinIO（`ARTIFACT_STORE_MODE=minio`），写失败时降级到内存并在 `/health` 与 `artifact_durable` 中暴露 |
+| 部署 slug 索引 | `postgres` 模式落 `atoms_deployments`，重启后已发布站点仍可访问 |
+| 构建记录 | `postgres` 模式落 `atoms_builds`，重启后仍可查阅失败构建的 stdout/stderr；`memory` 模式保留最近 500 条 |
+| 后台修复任务 | `postgres` 模式写穿到 `atoms_repair_jobs`；asyncio 任务本身无法持久化，重启时 `queued`/`running`/`cancelling` 的任务会被置为 `failed` 并注明原因，前端不会无限轮询 |
 
-PostgreSQL 与 Supabase 迁移已就位，但 VFS、快照、运行和用量 repository 尚未切换到持久化实现。这也是路线图中的 P0 项。
+数据库 schema 由 API 自有的 `SCHEMA_SQL`（`services/db.py`）在启动时幂等创建，与 `supabase/migrations` 那份托管 schema 相互独立——后者依赖 `auth.users` 与 uuid 主键，无法直接跑在纯 PostgreSQL 上。
 
-部署这一行的拆分对应两个真实边界：产物字节能跨重启存活，但 slug 索引不能，所以 API 进程一旦替换，之前发布的 `/api/v1/sites/{slug}` 全部 404，即使 MinIO 中对象仍在。另外 `ResilientArtifactStore` 先写内存 fallback 再写 MinIO，MinIO 第一次写失败就把 `degraded` 永久置真，之后不打日志、不重试、也不恢复，而 `/deployments` 仍然返回 `status: "published"`。
+中断恢复是“如实关闭”而非“继续执行”：一次 LangGraph 团队运行或修复任务的执行体活在旧进程里，无法跨重启续跑，因此启动时把它们标记为失败并给出可重新提交的提示，而不是让状态永远停在 `running`。真正的续跑需要带租约的队列，属于后续工作。
+
+降级不再是静默的：`ResilientArtifactStore` 与 `ResilientEventPublisher` 共用 `DegradationLatch`，首次失败打 warning 日志、冷却 30 秒后重探 primary、恢复时打 info 日志，`GET /api/v1/health` 返回 `status: "ok"|"degraded"` 与每个依赖的 `degraded_since` / `last_error`；产物只写到内存 fallback 时，`POST /deployments` 返回 `artifact_durable: false` 而不再一律声称发布成功。
 
 ## 隔离构建 Runner（实验性）
 
@@ -202,15 +233,20 @@ Team Leader Route
 - 租户隔离：所有项目、运行、部署和用量查询都带 `tenant_id`；跨租户标识返回 `404`，不泄露资源是否存在。
 - 安全预览：iframe 不授予同源、表单、弹窗或顶层导航权限，注入的 CSP 禁止网络连接。
 - 隔离构建：真实执行默认关闭；显式启用时，仅由独立 Runner 在受限容器中执行白名单 argv。
+- 配置校验：非 development 环境下开发默认值直接拒绝启动，只能通过 `ALLOW_UNSAFE_DEFAULTS=true` 显式接受。
+- 上游超时：模型流有首 token 与 token 间隔双重超时，避免请求挂死；错误只回策划过的文案，原始异常仅进日志。
+- 可观测：JSON 结构化日志携带 `request_id` 与 `tenant_id`，响应回写 `X-Request-ID`；依赖降级在日志与 `/health` 中可见并会自动重探恢复。
+- 中断恢复：重启时把仍处于运行中的团队运行与修复任务如实置为失败，不让状态永远停在 `running`。
 
 当前 Runner 是本地开发基础，不代表生产沙箱已经通过安全审计。seccomp/AppArmor、镜像签名、独立节点、出站代理、完整审计和对抗性逃逸测试仍是上线前置条件。
 
 ## 剩余工作
 
-- 将开发态内存 VFS、快照和运行上下文替换为 Supabase PostgreSQL repository；数据库迁移与 RLS 已就绪。
-- 把部署 slug 索引落库，并让 `ResilientArtifactStore` 的降级可观测、可重试、可恢复。
-- 将进程内后台修复任务持久化到队列与数据库，并增加重启恢复、seccomp/AppArmor、镜像签名和独立构建节点。
-- 在 OpenAI 与 DeepSeek 适配器之上补齐统一 LLM 网关：Claude、Gemini、重试限流、模型路由和精确 Token 对账。
-- 补齐前端登录与租户选择，把 `AUTH_MODE=supabase` 打通成端到端身份闭环。
+- 真正的任务续跑：当前重启只做"如实关闭"，续跑需要带租约的队列与幂等步骤重放。
+- 在 OpenAI 与 DeepSeek 适配器之上补齐统一 LLM 网关：Claude、Gemini、限流、模型路由和精确 Token 对账。
+- 补齐前端登录与租户选择，把 `AUTH_MODE=supabase` 打通成端到端身份闭环，并接上 Supabase 侧的 RLS 校验与备份恢复演练。
+- 生产 Runner：seccomp/AppArmor、镜像摘要签名、独立构建节点、出站代理与逃逸对抗测试。
+- 可观测性下一层：Trace、指标与告警，以及 Agent 成功率与模型评测集。
+- `App.tsx` 拆分为按领域划分的 hooks（需先引入组件级测试作为回归保护）。
 
 完整优先级排序见 [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)。
