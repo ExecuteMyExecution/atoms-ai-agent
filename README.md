@@ -86,6 +86,8 @@
 2. 启动：`docker compose up --build`。
 3. 打开 `http://localhost:5173`。
 
+如果构建 web 镜像时 `registry.npmjs.org` 超时，用镜像源覆盖：`NPM_REGISTRY=https://registry.npmmirror.com docker compose build web`。宿主机的 `~/.npmrc` 不在构建上下文里，容器看不到，所以必须显式传这个变量。
+
 默认 `LLM_PROVIDER=demo`，无需密钥即可验证完整团队执行、SSE 和补丁应用流程。要接入 OpenAI，在 `.env` 中设置：
 
 ```dotenv
