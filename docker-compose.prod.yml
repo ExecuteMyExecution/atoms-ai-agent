@@ -109,8 +109,6 @@ services:
     restart: unless-stopped
     environment:
       CADDY_DOMAIN: ${CADDY_DOMAIN}
-      CADDY_BASIC_USER: ${CADDY_BASIC_USER}
-      CADDY_BASIC_HASH: ${CADDY_BASIC_HASH}
     ports:
       - "80:80"
       - "443:443"

@@ -1,9 +1,9 @@
 {$CADDY_DOMAIN} {
   encode zstd gzip
 
-  basic_auth {
-    {$CADDY_BASIC_USER} {$CADDY_BASIC_HASH}
-  }
-
+  # No gate on purpose: the deployment runs as the shared development tenant, so every
+  # visitor gets the same default user. Restore the prompt by adding
+  #   basic_auth { {$CADDY_BASIC_USER} {$CADDY_BASIC_HASH} }
+  # and putting CADDY_BASIC_USER / CADDY_BASIC_HASH back in the environment file.
   reverse_proxy web:80
 }

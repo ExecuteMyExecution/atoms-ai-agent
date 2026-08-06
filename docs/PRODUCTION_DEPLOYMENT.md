@@ -1,8 +1,13 @@
 # 生产部署
 
 当前生产测试环境使用阿里云单机 Docker Compose，公网入口为
-[`https://yctggdi.cn`](https://yctggdi.cn)。Caddy 负责 HTTPS 和入口认证，API、
+[`https://yctggdi.cn`](https://yctggdi.cn)。Caddy 负责 HTTPS 与反向代理，**入口不做认证**：
+站点以共享的开发租户运行，任何访客都是同一个默认用户，看到同一批项目与对话。API、
 PostgreSQL、Redis 与 MinIO 只连接内部 Docker 网络。
+
+要重新关闭入口，在 `infra/caddy/Caddyfile` 里加回 `basic_auth` 块，并在服务器的
+`.env.production` 中补上 `CADDY_BASIC_USER` 与 `CADDY_BASIC_HASH`（`docker run --rm
+caddy:2-alpine caddy hash-password --plaintext '<password>'` 生成哈希）。
 
 ## GitHub Actions 流水线
 

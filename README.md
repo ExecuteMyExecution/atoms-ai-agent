@@ -34,7 +34,7 @@
 ├── packages/contracts              # 跨端 SSE 与 Runner JSON Schema
 ├── supabase/migrations             # 租户、RLS、用量和部署数据库迁移
 ├── infra
-│   ├── caddy                       # HTTPS、Basic Auth 和反向代理
+│   ├── caddy                       # HTTPS 与反向代理（无入口认证）
 │   └── scripts                     # 初始化、不可变发布、健康检查与回滚
 ├── scripts/build-site.mjs          # 纯前端演示站点打包
 ├── docs                            # 实现状态和生产部署说明
@@ -166,10 +166,14 @@ PostgreSQL 集成测试在数据库不可达时会自动 skip，可用 `TEST_DAT
 - 工作区面板状态（Code / Page）按对话记忆，切走再切回会恢复。
 - 侧边栏可折叠；折叠状态存在 localStorage 中。
 - Agent 过程卡片显示每个 agent 的思考耗时与本次运行的总耗时（总耗时取墙钟跨度，因为 DAG 中的专家可能并行）。
+- Agent 回复用 `react-markdown` + `remark-gfm` 渲染（GFM 表格、嵌套列表、任意层级标题都支持），代码块带语言标签与复制按钮。此前是手写的迷你解析器，只认白名单形状，`## 已完成` 紧跟正文时会把原始 markdown 直接显示出来。
 - 中文输入法下的回车只用于确认候选词，不会误触发送。
 - Monaco 编辑器按需加载：首屏不下载编辑器，点开 Code 面板时才拉取对应 chunk。
 - 新建项目的工作区是空的。以前会预置 `index.html` / `src/main.js` / `src/styles.css`，这三份内容会整段进入 Engineer 的 prompt，把第一轮请求锚定成「改这三个文件」，而不是按需求选择结构。
 - 预览、发布与 Verify 的入口文件按工作区实际内容推导：入口文档取 `index.html`，否则取第一个 `.html`；样式与脚本取该 HTML 里 `<link href>` / `<script src>` 引用到的本地文件，没有引用时回落到工作区里所有 `.css` 与 `.js`。被内联的标签会从产物里移除，避免请求没有上传的资源。Agent 用什么文件名都能正常预览。
+- 预览的运行边界是显式的：单个沙箱 iframe、无构建步骤，只能跑原生 HTML / CSS / JS。Engineer 的系统提示写明了这条限制（不要 JSX/TS、package.json、npm 依赖、ES module 互相 import、CDN）。
+- 工作区确实需要构建时（存在 `.tsx/.jsx/.ts` 源文件、`package.json`，或脚本里有 `import`/`export`），预览显示具体原因而不是空白页；此时「发布」会被拦住，因为产物同样会是空白页。
+- 预览沙箱是不透明源（`sandbox="allow-scripts"`，不给 `allow-same-origin`），访问 `localStorage` / `sessionStorage` / `cookie` 会直接抛异常并中断整段脚本。Engineer 的提示里写明了这一点，要求持久化必须 try/catch 且功能在没有持久化时仍可用；预览也会注入错误上报脚本，脚本报错时在面板顶部显示具体信息，而不是留下一个"看着正常但点了没反应"的页面。
 - 空工作区下，预览显示提示而不是空白页，编辑器区域给出下一步指引，Verify 因为没有可检查的脚本而提示跳过。
 - 补丁需在对话里确认后才写入工作区；丢弃或被新一轮对话打断都会在记录中说明，不会静默消失。
 - 对话区与工作区之间的分栏可拖拽（也支持左右方向键），宽度限制在 28%–72% 并存入 localStorage。
@@ -238,7 +242,7 @@ Team Leader Route
 
 ## 已实现的约束
 
-- 增量编辑：已有文件只能用唯一旧片段替换，不允许 Agent 直接全量覆盖；编辑器保存也会计算最小唯一片段。
+- 增量编辑：已有文件只能用唯一旧片段替换，不允许 Agent 直接全量覆盖；编辑器保存也会计算最小唯一片段。一个补丁可以对同一文件做多处修改，按数组顺序应用（每个 `old_text` 只需在轮到它时唯一）。
 - 错误恢复：补丁按事务应用，任一操作冲突则全部失败；每次成功变更都生成快照。
 - 版本管理：`base_version` 实现乐观锁；回滚本身也生成新版本，不破坏历史。
 - 租户隔离：所有项目、运行、部署和用量查询都带 `tenant_id`；跨租户标识返回 `404`，不泄露资源是否存在。
@@ -254,6 +258,7 @@ Team Leader Route
 ## 剩余工作
 
 - 真正的任务续跑：当前重启只做"如实关闭"，续跑需要带租约的队列与幂等步骤重放。
+- 构建型项目（Vite/React 等）的预览与发布：现在会如实说明「无法运行」，要真正支持需要 Runner 产物回传、多文件制品托管，以及离线依赖或受控出网的取舍。分期方案见 `docs/IMPLEMENTATION_STATUS.md` 的 P1。
 - 在 OpenAI 与 DeepSeek 适配器之上补齐统一 LLM 网关：Claude、Gemini、限流、模型路由和精确 Token 对账。
 - 补齐前端登录与租户选择，把 `AUTH_MODE=supabase` 打通成端到端身份闭环，并接上 Supabase 侧的 RLS 校验与备份恢复演练。
 - 生产 Runner：seccomp/AppArmor、镜像摘要签名、独立构建节点、出站代理与逃逸对抗测试。

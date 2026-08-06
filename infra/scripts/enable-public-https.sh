@@ -2,21 +2,14 @@
 set -euo pipefail
 
 env_path="${1:?environment file path is required}"
-password_path="${2:?password output path is required}"
-domain="${3:?public domain is required}"
+domain="${2:?public domain is required}"
 
 if grep -q '^CADDY_DOMAIN=' "$env_path"; then
   echo "Public HTTPS is already configured" >&2
   exit 1
 fi
-if [[ -e "$password_path" ]]; then
-  echo "Refusing to overwrite existing access password" >&2
-  exit 1
-fi
 
 umask 077
-access_password="$(openssl rand -base64 18 | tr -d '\n')"
-access_hash="$(docker run --rm caddy:2-alpine caddy hash-password --plaintext "$access_password")"
 next_env="${env_path}.next"
 backup_env="${env_path}.before-public-https"
 
@@ -32,14 +25,10 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   esac
 done < "$env_path" > "$next_env"
 
-{
-  printf 'CADDY_DOMAIN=%s\n' "$domain"
-  printf 'CADDY_BASIC_USER=atoms\n'
-  printf "CADDY_BASIC_HASH='%s'\n" "$access_hash"
-} >> "$next_env"
+# The site is served without a gate: it runs as the shared development tenant, so every
+# visitor is the same default user. Nothing here generates an access password anymore.
+printf 'CADDY_DOMAIN=%s\n' "$domain" >> "$next_env"
 
-printf '%s\n' "$access_password" > "$password_path"
-chmod 600 "$next_env" "$password_path"
+chmod 600 "$next_env"
 cp -p "$env_path" "$backup_env"
 mv "$next_env" "$env_path"
-unset access_password access_hash
