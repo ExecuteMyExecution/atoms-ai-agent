@@ -2,8 +2,12 @@
 
 当前生产测试环境使用阿里云单机 Docker Compose，公网入口为
 [`https://yctggdi.cn`](https://yctggdi.cn)。Caddy 负责 HTTPS 与反向代理，**入口不做认证**：
-站点以共享的开发租户运行，任何访客都是同一个默认用户，看到同一批项目与对话。API、
-PostgreSQL、Redis 与 MinIO 只连接内部 Docker 网络。
+任何人都能直接访问。每个浏览器持有自己的随机租户 id（`localStorage['atoms.tenant']`，随
+`X-Atoms-Tenant` 发送），因此项目、对话与 Token 配额互相隔离；这是软隔离，租户 id 由客户端
+声明，清除站点数据即失去该工作区。API、PostgreSQL、Redis 与 MinIO 只连接内部 Docker 网络。
+
+注意 `TOKEN_MONTHLY_LIMIT` 是**按租户**计的，一人一租户之后全站总花费没有上限，需要在模型
+供应商侧另设消费上限。
 
 要重新关闭入口，在 `infra/caddy/Caddyfile` 里加回 `basic_auth` 块，并在服务器的
 `.env.production` 中补上 `CADDY_BASIC_USER` 与 `CADDY_BASIC_HASH`（`docker run --rm

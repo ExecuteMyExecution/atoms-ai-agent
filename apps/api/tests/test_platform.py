@@ -207,3 +207,18 @@ def test_platform_http_usage_deployment_and_tenant_contracts() -> None:
         site = client.get(site_path)
         assert site.status_code == 200
         assert "default-src 'none'" in site.headers["content-security-policy"]
+
+
+def test_client_asserted_tenant_must_look_like_an_identifier() -> None:
+    # Each visitor asserts its own tenant, and that value becomes a key in every table,
+    # so anything that is not identifier-shaped is refused instead of stored.
+    app = create_app(Settings(llm_provider="demo", event_bus_mode="memory"))
+    with TestClient(app) as client:
+        assert client.get(
+            "/api/v1/projects", headers={"X-Atoms-Tenant": "v-9f2c1b7d4e6a8c0f"}
+        ).status_code == 200
+        for malformed in ("ab", "Tenant A", "tenant/../other", "x" * 80):
+            response = client.get(
+                "/api/v1/projects", headers={"X-Atoms-Tenant": malformed}
+            )
+            assert response.status_code == 403, malformed

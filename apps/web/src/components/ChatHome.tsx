@@ -50,6 +50,12 @@ export function ChatHome({
         <div className="mt-5 flex flex-wrap justify-center gap-2">
           {suggestions.map((suggestion) => <button key={suggestion} onClick={() => setPrompt(suggestion)} className="rounded-full border border-line bg-white/[0.018] px-3 py-2 text-xs text-slate-400 hover:border-violet/30 hover:text-slate-300">{suggestion}</button>)}
         </div>
+
+        {/* The tenant id lives in this browser, so the boundary has to be stated rather
+            than discovered when the history disappears. */}
+        <p className="mt-6 text-center text-[11px] leading-5 text-slate-400">
+          工作区与对话记录绑定在当前浏览器上，清除站点数据后将无法找回，换设备也看不到。
+        </p>
       </div>
     </section>
   )

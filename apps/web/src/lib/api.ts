@@ -1,11 +1,12 @@
 import type { AgentEvent, BuildRepairJob, ConversationMessage, ConversationRecord, ConversationRecordMessage, Deployment, Patch, Project, ProjectSummary, Snapshot, UsageSummary } from '../types'
+import { tenantHeaders } from './tenant'
 
 const API_URL = import.meta.env.VITE_API_URL ?? '/api/v1'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    headers: { 'Content-Type': 'application/json', ...tenantHeaders(), ...init?.headers },
   })
   if (!response.ok) {
     const payload = await response.json().catch(() => null)
@@ -18,7 +19,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 async function requestNoContent(path: string, init?: RequestInit): Promise<void> {
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    headers: { 'Content-Type': 'application/json', ...tenantHeaders(), ...init?.headers },
   })
   if (!response.ok) {
     const payload = await response.json().catch(() => null)
@@ -104,7 +105,7 @@ async function streamEndpoint(
 ): Promise<void> {
   const response = await fetch(`${API_URL}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...tenantHeaders() },
     body: JSON.stringify({ project_id: projectId, message, history }),
     signal,
   })

@@ -1,4 +1,5 @@
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -27,6 +28,10 @@ class Authenticator(Protocol):
 class DevelopmentAuthenticator:
     """Explicit local-only identity provider used when AUTH_MODE=development."""
 
+    # A client-asserted tenant becomes a primary key in every table, so it has to look
+    # like an identifier rather than whatever the caller felt like sending.
+    TENANT_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{5,63}$")
+
     def __init__(self, *, user_id: str, tenant_id: str) -> None:
         self._user_id = user_id
         self._tenant_id = tenant_id
@@ -39,9 +44,14 @@ class DevelopmentAuthenticator:
         development_user: str | None,
     ) -> Principal:
         del authorization
+        tenant_id = self._tenant_id
+        if requested_tenant:
+            if not self.TENANT_PATTERN.fullmatch(requested_tenant):
+                raise ForbiddenError("Malformed tenant identifier")
+            tenant_id = requested_tenant
         return Principal(
             user_id=development_user or self._user_id,
-            tenant_id=requested_tenant or self._tenant_id,
+            tenant_id=tenant_id,
             role="owner",
         )
 
