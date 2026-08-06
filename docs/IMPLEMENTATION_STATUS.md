@@ -22,18 +22,28 @@
 | 项目骨架与本地环境 | 已完成 | Monorepo、FastAPI、React/Vite、PostgreSQL、Redis、MinIO、Docker Compose 和测试入口已建立。 |
 | 单 Agent 与代码生成 | MVP 完成 | 支持 SSE、Demo Provider、OpenAI Responses 与 DeepSeek Chat Completions 流式适配器，以及结构化增量补丁；模型流有首 token 与 token 间隔双重超时，失败只回策划过的文案；Claude、Gemini 和统一网关尚未完成。 |
 | VFS 与版本管理 | 基础完成 | 文件创建、读取、替换、删除、乐观锁、事务补丁、快照与回滚已实现；新建项目为空工作区（不再预置脚手架，避免锚定 Agent 的第一轮实现），预览/发布/Verify 的入口文件按工作区实际引用推导；`postgres` 模式下项目、文件与快照落库，补丁应用取行锁保证跨 worker 一致。 |
-| Web IDE | MVP 完成 | 对话区、文件树、Monaco（按需加载）、代码与页面按需侧栏、iframe 实时预览已实现；侧边栏可折叠，对话与工作区分栏宽度可拖拽并记忆，工作区面板状态按对话记忆，Agent 过程卡片显示单 agent 与总思考耗时。补丁需人工确认后才写入工作区，版本历史可逐条回滚，文件树支持新建/重命名/删除与方向键导航（`role="tree"`），全局操作反馈走 toast，正文最低使用 slate-400（在 `#080a0e` 上实测 7.7:1）。Verify 以后台任务触发隔离验证，可轮询、取消并在 xterm.js 中显示状态与修复轮次，但终端尚未连接交互式 PTY。 |
+| Web IDE | MVP 完成 | 对话区、文件树、Monaco（按需加载）、代码与页面按需侧栏、iframe 实时预览已实现；侧边栏可折叠，对话与工作区分栏宽度可拖拽并记忆，工作区面板状态按对话记忆，Agent 过程卡片显示单 agent 与总思考耗时。补丁需人工确认后才写入工作区，版本历史可逐条回滚，文件树支持新建/重命名/删除与方向键导航（`role="tree"`），Agent 回复用 react-markdown + GFM 渲染，全局操作反馈走 toast，慢操作与删除中都有明确状态，正文最低使用 slate-400（在 `#080a0e` 上实测 7.7:1）。Verify 以后台任务触发隔离验证，可轮询、取消并在 xterm.js 中显示状态与修复轮次，但终端尚未连接交互式 PTY。**编辑器语法着色仍未生效（见"已知缺陷"）**，前端也还没有组件级测试。 |
 | 多 Agent 协作 | 基础完成 | Team Leader、Product Manager、Architect、UI/UX Designer、Engineer、QA Engineer 六角色已实现；Team Leader 先路由再由 `routed_team_dag` 生成最小合法依赖图，纯咨询请求可只执行路由，LangGraph 执行、依赖校验、共享上下文及 Redis 事件均已就位。单个专家上游超时只把该阶段置为 `failed`，其余产出仍会交付并在回答与 `team.done.failed_tasks` 中如实说明；按阶段自动重跑尚未实现。 |
 | 对话工作区 | 基础完成 | ChatGPT 风格首页、对话列表、按首条用户消息自动生成标题、消息增量保存已实现；每个对话绑定独立 project，切换对话不中断后台运行，侧边栏显示运行中指示。对话按租户隔离并落 `atoms_conversations`；首次切到 postgres 时自动导入旧 JSON 历史。尚未做跨实例的运行协调。 |
 | 错误恢复 | 基础闭环完成 | Runner 返回结构化退出码、stdout/stderr 和超时状态；失败可触发 Engineer 增量补丁与 VFS 快照，API 允许 1–3 次尝试（Web 默认提交 2 次）。后台执行、状态查询、人工取消与取消传播已完成，任务与构建记录落库，重启时中断任务如实置为失败；策略化回滚与跨进程队列续跑尚未完成。 |
 | Supabase BaaS | 基础完成 | 租户、成员、项目、文件、快照、运行、部署、用量表及 RLS migration 已提供，JWT/JWKS 验证已实现；当前运行时用的是 API 自有 schema（不依赖 `auth.users`），前端登录与托管 Storage 流程未接通。 |
-| 多租户与用量 | 基础完成 | API 上下文带租户，跨租户查询隐藏资源存在性；Token 估算、月度额度和流式过程校验已实现，用量落 `atoms_token_usage` 后配额跨重启有效，但尚未与供应商精确用量对账。 |
+| 多租户与用量 | 基础完成 | API 上下文带租户，跨租户查询隐藏资源存在性；Token 估算、月度额度和流式过程校验已实现，用量落 `atoms_token_usage` 后配额跨重启有效，但尚未与供应商精确用量对账。公开站点下每个浏览器持有自己的随机租户 id（`localStorage` + `X-Atoms-Tenant`，后端校验格式），因此数据互相隔离——但这是客户端声明的**软隔离**，且配额按租户计，全站总花费无上限。 |
 | 静态发布 | MVP 完成 | 版本守卫、2 MB 产物上限、内联内容闭合标签转义、严格 CSP 和 MinIO 制品写入已实现；slug 索引落库后重启仍可访问，制品只写到内存 fallback 时通过 `artifact_durable: false` 与 `/health` 暴露真实状态。 |
-| 部署 | 单机生产基础完成 | `yctggdi.cn` 已接入 Caddy 自动 HTTPS；GitHub Actions 支持测试、构建、SSH 版本发布、健康检查与失败回滚。尚无预览环境、隔离构建 worker、多节点发布和 Kubernetes。 |
+| 部署 | 单机生产基础完成 | `yctggdi.cn` 已接入 Caddy 自动 HTTPS，**入口不做认证**（公开演示，任何人可用）；GitHub Actions 支持测试、构建、SSH 版本发布、健康检查与失败回滚。尚无预览环境、隔离构建 worker、多节点发布、限流和 Kubernetes。 |
 | 隔离 Runner | 开发基础完成 | 已有独立认证服务、路径/大小/程序策略、非 root Docker 沙箱、无网络、只读根、临时卷、资源限制和超时回收；默认关闭，生产级 seccomp/AppArmor、签名镜像、独立节点与安全审计未完成。 |
 | 生产运维 | 单机基础完成 | Docker Compose 服务、内部网络、持久卷、受限部署账号和串行 CI/CD 已完成；结构化 JSON 日志、请求 id 透传、依赖降级上报与非 development 环境的配置硬校验已落地。集中日志收集/指标/追踪、异地备份恢复、密钥轮换、审计、SLO、自动扩缩容与 Kubernetes 尚未落地。 |
 
 当前版本适合用于验证产品交互、Agent 编排和代码变更模型；不应直接用于执行不受信任代码或承载生产用户数据。
+
+## 已知缺陷
+
+与"尚未实现"不同，下面这些是**已经做了但不工作**或**明确会误导使用者**的问题：
+
+1. **编辑器语法着色不生效。** `MonacoEditor.tsx` 已同步注册十种语言的 Monarch 语法。浏览器实测已确认：model 语言正确、语言 id 已注册、主题样式表存在、加载的是最新产物；但所有 token 的 class 都是 `mtk1`（默认前景色），只有内置括号配对着色有颜色。已排除缓存、model 语言错误、语法未注册、懒加载时序四种假设，根因未定位。
+2. **补丁应用失败没有可行动信息。** `old_text` 匹配不到时只报 `found 0`（`services/vfs.py:69`）：不指出是第几个操作、不给出找不到的片段，且空白差异（缩进/行尾/CRLF）一律算不匹配。审核卡片的「重试」是原样重发，必然再次失败；失败原因也没有回喂给 Engineer 重新生成。
+3. **`LLM_PROVIDER=demo` 在生产静默生效。** `main.py:127` 对未知取值回落 DemoProvider，`config.py` 的 `unsafe_defaults()` 不检查它，`/health` 不暴露当前 provider 与 model。线上曾长期返回预置假文件而无任何提示，只能靠"响应 54ms"这种间接特征发现。
+4. **前端缺少组件级测试。** 28 个前端测试全在 `lib/*` 纯函数层，所有 UI 行为改动只能人工验证。这同时是 `App.tsx`（约 540 行）拆分 hooks 的前置条件。
+5. **公开站点没有限流。** 入口无认证：任何人可消耗模型额度，并通过 `/api/v1/deployments` 在生产域名下托管静态产物；租户额度按访客计，全站总花费无上限，只能在模型供应商侧兜底。
 
 ## 后续扩展与优先级
 

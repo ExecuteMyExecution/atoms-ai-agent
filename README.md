@@ -1,8 +1,8 @@
 # Atoms AI Platform — AI Development Workspace
 
-一个可运行、可在线体验的 AI 驱动开发平台。当前版本提供 ChatGPT 风格首页与对话历史、Team Leader 按需选择专家的六角色 LangGraph 协作、增量代码补丁、自动快照/回滚、Monaco Web IDE、xterm.js 状态终端和安全 iframe 预览；每个对话拥有独立工作区，后台运行的对话在切换后继续流式输出。平台层已具备租户上下文、Supabase JWT/RLS 基础、Token 配额计量、MinIO 制品适配器，以及把项目、快照、对话、用量、运行、构建与修复任务全部落到 PostgreSQL 的持久化实现、结构化日志与依赖降级可观测。
+一个可运行、可在线体验的 AI 驱动开发平台。当前版本提供 ChatGPT 风格首页与对话历史、Team Leader 按需选择专家的六角色 LangGraph 协作、增量代码补丁（人工确认后才写入）、自动快照/回滚、Monaco Web IDE、xterm.js 状态终端和安全 iframe 预览；新建项目是空工作区，每个对话拥有独立 project，每个浏览器拥有独立租户，后台运行的对话在切换后继续流式输出。平台层已具备租户上下文、Supabase JWT/RLS 基础、Token 配额计量、MinIO 制品适配器，以及把项目、快照、对话、用量、运行、构建与修复任务全部落到 PostgreSQL 的持久化实现、结构化日志与依赖降级可观测。
 
-公开生产测试地址为 [https://yctggdi.cn](https://yctggdi.cn)。项目的真实能力边界见 [实现说明与路线图](docs/IMPLEMENTATION_STATUS.md)，数据流与安全边界见 [ARCHITECTURE.md](./ARCHITECTURE.md)，部署与回滚流程见 [生产部署文档](docs/PRODUCTION_DEPLOYMENT.md)。
+公开生产测试地址为 [https://yctggdi.cn](https://yctggdi.cn)，**入口不做认证**，任何人都能直接使用。项目的真实能力边界见 [实现说明与路线图](docs/IMPLEMENTATION_STATUS.md)，已知缺陷见本文档末尾的[已知问题](#已知问题)，数据流与安全边界见 [ARCHITECTURE.md](./ARCHITECTURE.md)，部署与回滚流程见 [生产部署文档](docs/PRODUCTION_DEPLOYMENT.md)。
 
 ## 目录结构
 
@@ -153,7 +153,7 @@ pnpm --dir apps/web test
 pnpm --dir apps/web build
 ```
 
-后端测试覆盖 DAG 校验与路由、LangGraph 团队执行、单个专家超时后其余阶段仍交付、Redis 降级、租户隔离、Token 配额、对话持久化与删除、静态部署、Runner 策略、事务补丁、版本冲突、快照恢复、后台修复任务取消、SSE 契约、模型流超时、错误信息不外泄、请求 id 透传、生产环境拒绝不安全默认值，以及真实 PostgreSQL 上的跨重启存活（项目/快照/发布 slug/配额/对话/运行上下文/构建日志）与中断任务如实关闭；前端测试覆盖 CSP 预览组装、最小增量替换计算、对话导入与上下文预算裁剪、对话删除的 204 与错误分支、终端控制字节清洗、修复任务轮询终止条件和面板 LRU 淘汰规则。
+后端测试覆盖 DAG 校验与路由、LangGraph 团队执行、单个专家超时后其余阶段仍交付、Engineer 未产出补丁时平台如实否认、同一补丁对一个文件多处修改、客户端声明租户的格式校验、Redis 降级、租户隔离、Token 配额、对话持久化与删除、静态部署、Runner 策略、事务补丁、版本冲突、快照恢复、后台修复任务取消、SSE 契约、模型流超时、错误信息不外泄、请求 id 透传、生产环境拒绝不安全默认值，以及真实 PostgreSQL 上的跨重启存活（项目/快照/发布 slug/配额/对话/运行上下文/构建日志）与中断任务如实关闭；前端测试覆盖 CSP 预览组装与入口文件推导、构建型工作区的拒绝原因、预览脚本错误上报、最小增量替换计算、访客租户请求头、对话导入与上下文预算裁剪、对话删除的 204 与错误分支、终端控制字节清洗、修复任务轮询终止条件和面板 LRU 淘汰规则。
 
 PostgreSQL 集成测试在数据库不可达时会自动 skip，可用 `TEST_DATABASE_URL` 指向其他实例。
 
@@ -255,6 +255,16 @@ Team Leader Route
 - 中断恢复：重启时把仍处于运行中的团队运行与修复任务如实置为失败，不让状态永远停在 `running`。
 
 当前 Runner 是本地开发基础，不代表生产沙箱已经通过安全审计。seccomp/AppArmor、镜像签名、独立节点、出站代理、完整审计和对抗性逃逸测试仍是上线前置条件。
+
+## 已知问题
+
+以下问题当前确实存在，记录在此以免被当成"应该能用"：
+
+- **编辑器语法着色未生效。** `MonacoEditor.tsx` 已同步注册 html/css/js/ts/markdown/python/shell/sql/xml/yaml 的 Monarch 语法，浏览器实测确认 model 的语言正确（例如 `.md` 得到 `markdown`）、语言 id 已注册、主题样式表存在，但所有 token 的 class 仍为 `mtk1`（默认前景色），只有内置的括号配对着色生效。已排除：缓存、model 语言错误、语法未注册、懒加载时序。尚未定位到根因，未修复。
+- **补丁应用失败缺少定位信息。** `replace` 的 `old_text` 匹配不到时只报「found 0」（`vfs.py:69`），既不说是第几个操作，也不给出找不到的片段；卡片上的「重试」是原样重发，必然再次失败。空白差异（缩进、行尾、CRLF）一律视为不匹配。
+- **`LLM_PROVIDER=demo` 在生产环境静默生效。** `main.py:127` 对未知取值回落到 DemoProvider，而 `config.py` 的 `unsafe_defaults()` 不检查它，`/health` 也不暴露当前 provider。线上曾因此一直返回预置的假文件而无任何提示。
+- **前端没有组件级测试。** 现有 28 个前端测试全是纯函数级别（`lib/*`），UI 行为改动只能靠人工验证；引入 jsdom + testing-library 是 `App.tsx` 拆分 hooks 的前置条件。
+- **开放站点没有限流。** 入口无认证，任何人都能消耗模型额度，并通过 `/api/v1/deployments` 在生产域名下托管静态产物。租户额度是按访客计的，因此全站总花费没有上限，需要在模型供应商侧另设消费上限。
 
 ## 剩余工作
 
