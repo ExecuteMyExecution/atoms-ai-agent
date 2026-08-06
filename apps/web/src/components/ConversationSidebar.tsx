@@ -108,10 +108,21 @@ export function ConversationSidebar({
               >
                 {running
                   ? <LoaderCircle size={14} className="mt-0.5 shrink-0 animate-spin text-violet" aria-label="正在处理" />
-                  : <MessageSquare size={14} className={`mt-0.5 shrink-0 ${active ? 'text-violet' : 'text-slate-400 group-hover:text-violet'}`} />}
+                  : deleting
+                    ? <LoaderCircle size={14} className="mt-0.5 shrink-0 animate-spin text-red-300" aria-label="正在删除" />
+                    : <MessageSquare size={14} className={`mt-0.5 shrink-0 ${active ? 'text-violet' : 'text-slate-400 group-hover:text-violet'}`} />}
                 <span className="min-w-0 flex-1">
                   <span className={`block truncate text-[13px] ${active ? 'text-slate-100' : 'text-slate-300'}`}>{conversation.title}</span>
-                  <span className="mt-1 flex items-center gap-1 text-[10px] text-slate-400"><Clock3 size={10} />{new Date(conversation.updated_at).toLocaleDateString('zh-CN')}</span>
+                  {/* Date alone made every conversation from today look identical. */}
+                  <span className="mt-1 flex items-center gap-1 text-[10px] text-slate-400">
+                    <Clock3 size={10} />
+                    {deleting ? '正在删除…' : new Date(conversation.updated_at).toLocaleString('zh-CN', {
+                      month: 'numeric',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
                 </span>
               </button>
 

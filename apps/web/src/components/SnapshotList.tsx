@@ -71,7 +71,11 @@ export function SnapshotList({
 
       {open && (
         <div className="max-h-48 overflow-y-auto border-t border-line/70 px-2 py-1.5">
-          {loading && <div className="px-1 py-2 text-[11px] text-slate-400">正在读取…</div>}
+          {loading && (
+            <div className="flex items-center gap-2 px-1 py-2 text-[11px] text-slate-400">
+              <LoaderCircle size={11} className="animate-spin text-violet" /> 正在读取…
+            </div>
+          )}
           {!loading && snapshots?.length === 0 && <div className="px-1 py-2 text-[11px] text-slate-400">还没有快照。</div>}
           {snapshots?.map((snapshot) => (
             <div key={snapshot.id} className="flex items-center gap-2 rounded-md px-1 py-1.5 hover:bg-white/[0.03]">

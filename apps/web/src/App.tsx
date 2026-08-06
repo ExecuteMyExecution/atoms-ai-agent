@@ -141,6 +141,12 @@ export default function App() {
     return () => window.removeEventListener('keydown', listener)
   }, [workspace])
 
+  // A save or patch failure used to sit truncated in the header with no way to dismiss it
+  // or read the rest; toasts already keep errors until they are closed.
+  useEffect(() => {
+    if (workspace.error) notify('error', workspace.error)
+  }, [workspace.error, notify])
+
   const persistConversation = useCallback((conversationId: string, messages: ConversationRecordMessage[]) => {
     const firstUser = messages.find((message) => message.role === 'user')
     const title = firstUser?.content.replace(/\s+/g, ' ').slice(0, 36) || '新对话'
@@ -400,7 +406,6 @@ export default function App() {
               </div>
 
               {usage && <span title={`本月已用 ${usage.total_tokens} / ${usage.monthly_limit} tokens`} className="flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[10px] text-slate-400"><Coins size={11} />{compactNumber(usage.total_tokens)}/{compactNumber(usage.monthly_limit)}</span>}
-              {workspace.error && <span className="mr-2 max-w-48 truncate text-[11px] text-red-300">{workspace.error}</span>}
               <button onClick={() => setActivePanel('code')} aria-pressed={activePanel === 'code'} className={`top-action ${activePanel === 'code' ? 'bg-white/5 text-white' : ''}`}><Code2 size={13} /> 代码</button>
               <button onClick={() => setActivePanel('preview')} aria-pressed={activePanel === 'preview'} className={`top-action ${activePanel === 'preview' ? 'bg-white/5 text-white' : ''}`}><Eye size={13} /> 页面</button>
               <button onClick={toggleTerminal} aria-pressed={terminalOpen && activePanel === 'code'} className={`top-action ${terminalOpen && activePanel === 'code' ? 'text-white' : ''}`}><PanelBottom size={13} /> 终端</button>
@@ -430,7 +435,9 @@ export default function App() {
                 const conversationProjectId = conversation.project_id ?? (workspace.hostedDemo ? project?.id : undefined)
                 if (!conversationProjectId) {
                   return isActive
-                    ? <div key={conversationId} className="grid h-full place-items-center text-sm text-slate-400">正在准备这个对话的工作区…</div>
+                  ? <div key={conversationId} className="grid h-full place-items-center text-sm text-slate-400">
+                      <span className="flex items-center gap-2"><LoaderCircle size={14} className="animate-spin text-violet" /> 正在准备这个对话的工作区…</span>
+                    </div>
                     : null
                 }
                 return (
@@ -479,7 +486,11 @@ export default function App() {
                 </header>
 
                 <div className="relative min-h-0 flex-1 overflow-hidden">
-                  {!project && <div className="grid h-full place-items-center text-sm text-slate-400">正在打开工作区…</div>}
+                  {!project && (
+                    <div className="grid h-full place-items-center text-sm text-slate-400">
+                      <span className="flex items-center gap-2"><LoaderCircle size={14} className="animate-spin text-violet" /> 正在打开工作区…</span>
+                    </div>
+                  )}
 
                   {project && activePanel === 'code' && (
                     <div className="grid h-full min-h-0 grid-cols-[220px_minmax(0,1fr)]">

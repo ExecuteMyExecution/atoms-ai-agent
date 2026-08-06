@@ -1,4 +1,5 @@
 import Editor, { loader } from '@monaco-editor/react'
+import { LoaderCircle } from 'lucide-react'
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api'
 import cssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker'
 import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
@@ -82,7 +83,11 @@ export function MonacoEditor({ path, value, onChange }: { path: string; value: s
       value={value}
       theme="vs-dark"
       onChange={(next) => onChange(next ?? '')}
-      loading={<div className="grid h-full place-items-center text-xs text-slate-400">Loading editor…</div>}
+      loading={
+        <div className="grid h-full place-items-center text-xs text-slate-400">
+          <span className="flex items-center gap-2"><LoaderCircle size={13} className="animate-spin text-violet" /> 正在加载编辑器…</span>
+        </div>
+      }
       options={{
         automaticLayout: true,
         minimap: { enabled: false },

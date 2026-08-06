@@ -64,7 +64,7 @@ export function PatchReview({
     <section className="rounded-2xl border border-acid/25 bg-acid/[0.04] p-4" aria-label="待确认的代码补丁">
       <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-acid">
         {applying ? <LoaderCircle size={15} className="animate-spin" /> : <Check size={15} />}
-        {applying ? '正在应用补丁…' : `代码补丁待确认 · ${patch.operations.length} 个文件`}
+        {applying ? '正在应用补丁…' : `代码补丁待确认 · ${patch.operations.length} 处修改`}
       </div>
       <p className="mb-3 text-[11px] text-slate-400">
         {applying ? '正在写入工作区' : '确认后才会写入工作区；应用后仍可通过快照回滚。'}
