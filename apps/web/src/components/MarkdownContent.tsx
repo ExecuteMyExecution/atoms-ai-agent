@@ -1,64 +1,111 @@
-import { Fragment, type ReactElement, type ReactNode } from 'react'
+import type { ComponentPropsWithoutRef, ReactNode } from 'react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { CopyButton } from './CopyButton'
 
-const inlinePattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)]+\))/g
+/**
+ * Render an agent reply as Markdown.
+ *
+ * This used to be a hand-written mini parser with whitelisted shapes: a heading only
+ * counted when it was alone in its block, a list only when every line matched, and tables
+ * were not supported at all. Anything else fell through to plain text, so a reply that
+ * started with `## 已完成` followed directly by bullets showed its raw syntax. Model output
+ * is not a shape we control, so a real parser does the work now.
+ */
 
-function inline(value: string): ReactNode[] {
-  return value.split(inlinePattern).filter(Boolean).map((part, index) => {
-    if (part.startsWith('**') && part.endsWith('**')) {
-      return <strong key={index} className="font-semibold text-slate-100">{part.slice(2, -2)}</strong>
-    }
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return <code key={index} className="rounded bg-black/35 px-1.5 py-0.5 font-mono text-[0.9em] text-acid">{part.slice(1, -1)}</code>
-    }
-    const link = /^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/.exec(part)
-    if (link) {
-      return <a key={index} href={link[2]} target="_blank" rel="noreferrer" className="text-violet underline decoration-violet/40 underline-offset-2">{link[1]}</a>
-    }
-    return <Fragment key={index}>{part}</Fragment>
-  })
+const flatten = (node: ReactNode): string => {
+  if (node === null || node === undefined || node === false || node === true) return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(flatten).join('')
+  if (typeof node === 'object' && 'props' in node) {
+    return flatten((node as { props: { children?: ReactNode } }).props.children)
+  }
+  return ''
 }
 
-function textBlock(block: string, index: number): ReactElement {
-  const lines = block.split('\n')
-  const heading = /^(#{1,3})\s+(.+)$/.exec(lines[0])
-  if (heading && lines.length === 1) {
-    const level = heading[1].length
-    const className = level === 1 ? 'text-lg' : level === 2 ? 'text-base' : 'text-sm'
-    return <h3 key={index} className={`${className} border-b border-line/60 pb-1.5 pt-1 font-semibold tracking-[-.01em] text-slate-100`}>{inline(heading[2])}</h3>
-  }
-  if (lines.every((line) => /^[-*]\s+/.test(line))) {
-    return <ul key={index} className="space-y-1.5 pl-1">{lines.map((line, item) => <li key={item} className="flex items-start gap-2.5"><span className="mt-[9px] size-1.5 shrink-0 rounded-full bg-violet/80" /><span className="min-w-0 flex-1">{inline(line.replace(/^[-*]\s+/, ''))}</span></li>)}</ul>
-  }
-  if (lines.every((line) => /^\d+\.\s+/.test(line))) {
-    return <ol key={index} className="space-y-1.5">{lines.map((line, item) => <li key={item} className="flex items-start gap-2.5"><span className="grid size-5 shrink-0 place-items-center rounded-full bg-white/5 font-mono text-[10px] text-violet">{item + 1}</span><span className="min-w-0 flex-1">{inline(line.replace(/^\d+\.\s+/, ''))}</span></li>)}</ol>
-  }
-  if (lines.every((line) => /^>\s?/.test(line))) {
-    return <blockquote key={index} className="border-l-2 border-violet/50 pl-3 text-slate-400">{inline(lines.map((line) => line.replace(/^>\s?/, '')).join('\n'))}</blockquote>
-  }
-  return <p key={index} className="whitespace-pre-wrap text-slate-300">{inline(block)}</p>
+function CodeBlock({ children }: { children?: ReactNode }) {
+  // react-markdown nests <code> inside <pre>; the language lands on the code element.
+  const code = Array.isArray(children) ? children[0] : children
+  const className =
+    typeof code === 'object' && code !== null && 'props' in code
+      ? String((code as { props: { className?: string } }).props.className ?? '')
+      : ''
+  const language = /language-([\w-]+)/.exec(className)?.[1] ?? 'code'
+  const text = flatten(children).replace(/\n$/, '')
+  return (
+    <div className="overflow-hidden rounded-lg border border-line bg-[#090b10]">
+      <div className="flex items-center gap-2 border-b border-line px-3 py-1 font-mono text-[11px] text-slate-400">
+        <span className="min-w-0 flex-1 truncate">{language}</span>
+        <CopyButton value={text} label="复制代码" />
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-5 text-slate-300">
+        <code>{text}</code>
+      </pre>
+    </div>
+  )
+}
+
+const components = {
+  h1: (props: ComponentPropsWithoutRef<'h1'>) => (
+    <h1 {...props} className="border-b border-line/60 pb-1.5 pt-1 text-lg font-semibold tracking-[-.01em] text-slate-100" />
+  ),
+  h2: (props: ComponentPropsWithoutRef<'h2'>) => (
+    <h2 {...props} className="border-b border-line/60 pb-1.5 pt-1 text-base font-semibold tracking-[-.01em] text-slate-100" />
+  ),
+  h3: (props: ComponentPropsWithoutRef<'h3'>) => (
+    <h3 {...props} className="pt-1 text-sm font-semibold text-slate-100" />
+  ),
+  h4: (props: ComponentPropsWithoutRef<'h4'>) => (
+    <h4 {...props} className="pt-1 text-sm font-semibold text-slate-200" />
+  ),
+  p: (props: ComponentPropsWithoutRef<'p'>) => <p {...props} className="text-slate-300" />,
+  strong: (props: ComponentPropsWithoutRef<'strong'>) => (
+    <strong {...props} className="font-semibold text-slate-100" />
+  ),
+  ul: (props: ComponentPropsWithoutRef<'ul'>) => (
+    <ul {...props} className="list-disc space-y-1.5 pl-5 marker:text-violet/80" />
+  ),
+  ol: (props: ComponentPropsWithoutRef<'ol'>) => (
+    <ol {...props} className="list-decimal space-y-1.5 pl-5 marker:font-mono marker:text-[11px] marker:text-violet" />
+  ),
+  li: (props: ComponentPropsWithoutRef<'li'>) => <li {...props} className="[&>ul]:mt-1.5 [&>ol]:mt-1.5" />,
+  blockquote: (props: ComponentPropsWithoutRef<'blockquote'>) => (
+    <blockquote {...props} className="border-l-2 border-violet/50 pl-3 text-slate-400" />
+  ),
+  hr: (props: ComponentPropsWithoutRef<'hr'>) => <hr {...props} className="border-line/70" />,
+  a: (props: ComponentPropsWithoutRef<'a'>) => (
+    <a
+      {...props}
+      target="_blank"
+      rel="noreferrer"
+      className="text-violet underline decoration-violet/40 underline-offset-2"
+    />
+  ),
+  code: (props: ComponentPropsWithoutRef<'code'>) =>
+    // Fenced blocks are handled by `pre`; this only styles inline code.
+    props.className?.startsWith('language-')
+      ? <code {...props} />
+      : <code {...props} className="rounded bg-black/35 px-1.5 py-0.5 font-mono text-[0.9em] text-acid" />,
+  pre: CodeBlock,
+  table: (props: ComponentPropsWithoutRef<'table'>) => (
+    <div className="overflow-x-auto rounded-lg border border-line">
+      <table {...props} className="w-full border-collapse text-[13px]" />
+    </div>
+  ),
+  th: (props: ComponentPropsWithoutRef<'th'>) => (
+    <th {...props} className="border-b border-line bg-white/[0.03] px-2.5 py-1.5 text-left font-semibold text-slate-200" />
+  ),
+  td: (props: ComponentPropsWithoutRef<'td'>) => (
+    <td {...props} className="border-b border-line/60 px-2.5 py-1.5 align-top text-slate-300" />
+  ),
 }
 
 export function MarkdownContent({ value }: { value: string }) {
-  const segments = value.split(/(```[\w-]*\n[\s\S]*?```)/g).filter(Boolean)
   return (
     <div className="space-y-3 text-[14px] leading-6 text-slate-300">
-      {segments.flatMap((segment, segmentIndex) => {
-        if (segment.startsWith('```')) {
-          const match = /^```([\w-]*)\n([\s\S]*?)```$/.exec(segment)
-          if (!match) return []
-          return [
-            <div key={segmentIndex} className="overflow-hidden rounded-lg border border-line bg-[#090b10]">
-              <div className="flex items-center gap-2 border-b border-line px-3 py-1 font-mono text-[11px] text-slate-400">
-                <span className="min-w-0 flex-1 truncate">{match[1] || 'code'}</span>
-                <CopyButton value={match[2]} label="复制代码" />
-              </div>
-              <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-5 text-slate-300"><code>{match[2]}</code></pre>
-            </div>,
-          ]
-        }
-        return segment.trim().split(/\n{2,}/).filter(Boolean).map((block, blockIndex) => textBlock(block, segmentIndex * 100 + blockIndex))
-      })}
+      <Markdown remarkPlugins={[remarkGfm]} components={components}>
+        {value}
+      </Markdown>
     </div>
   )
 }

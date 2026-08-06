@@ -18,6 +18,55 @@ body { margin: 0; min-height: 100vh; display: grid; place-items: center; backgro
 
 const isLocalRef = (ref: string) => Boolean(ref) && !/^(https?:|\/\/|data:|#)/i.test(ref)
 
+const noticePage = (title: string, lines: string[]) => `<!doctype html><html><head>
+<meta http-equiv="Content-Security-Policy" content="${CSP}"><style>
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0e13;
+  color: #94a3b8; font: 14px/1.7 ui-sans-serif, system-ui, sans-serif; padding: 24px; }
+main { max-width: 44em; }
+h1 { margin: 0 0 12px; font-size: 15px; color: #e2e8f0; }
+li { margin: 4px 0; }
+code { color: #b7ff5a; font-family: ui-monospace, monospace; }
+</style></head><body><main><h1>${title}</h1><ul>${lines
+  .map((line) => `<li>${line}</li>`)
+  .join('')}</ul></main></body></html>`
+
+const NEEDS_COMPILING = /\.(tsx?|jsx|mts|cts)$/i
+// `import x from 'react'` style specifiers cannot be resolved without a bundler; relative
+// ones would need a real module graph, which an inlined classic script does not have.
+const MODULE_SYNTAX = /^\s*(?:import\s[\s\S]*?from\s*['"]|import\s*['"]|export\s+(?:default|const|function|class|\{))/m
+
+/**
+ * Explain why a workspace cannot run here, or null when it can.
+ *
+ * The preview is one sandboxed iframe with inlined assets and no build step. A Vite/React
+ * project is perfectly valid code that this runtime simply cannot execute, and showing a
+ * blank frame made that look like a bug in the generated code.
+ */
+export function previewBlockers(files: FileRecord[]): string[] {
+  const paths = files.map((file) => file.path)
+  const blockers: string[] = []
+  const compiled = paths.filter((path) => NEEDS_COMPILING.test(path))
+  if (compiled.length) {
+    blockers.push(
+      `需要编译的源文件：<code>${compiled.slice(0, 4).join('</code>、<code>')}</code>` +
+        `${compiled.length > 4 ? ' 等' : ''}。浏览器不能直接运行 JSX / TypeScript。`,
+    )
+  }
+  if (paths.includes('package.json')) {
+    blockers.push('存在 <code>package.json</code>：预览不会安装依赖，也不会执行构建脚本。')
+  }
+  const moduleFile = files.find(
+    (file) => file.path.endsWith('.js') && MODULE_SYNTAX.test(file.content),
+  )
+  if (moduleFile) {
+    blockers.push(
+      `<code>${moduleFile.path}</code> 使用了 ES module 的 <code>import</code> / <code>export</code>：` +
+        '内联脚本没有模块图，也无法联网取包。',
+    )
+  }
+  return blockers
+}
+
 /** Resolve a reference in an HTML file against the workspace, relative to that file. */
 function resolveRef(ref: string, fromPath: string, paths: string[]): string | null {
   const clean = ref.replace(/^\.\//, '').split(/[?#]/)[0]
@@ -73,8 +122,37 @@ export function resolveEntry(files: FileRecord[]): {
   }
 }
 
+/**
+ * Report runtime errors from the sandbox to the panel around it.
+ *
+ * A script that throws left the page looking half-built with no explanation — a theme
+ * toggle that reads localStorage dies instantly here, because the iframe has an opaque
+ * origin and storage access throws before the click handler is ever attached.
+ */
+export const PREVIEW_ERROR_REPORTER = `<script>
+(function () {
+  var send = function (message) {
+    try { parent.postMessage({ source: 'atoms-preview', message: String(message) }, '*') } catch (error) {}
+  };
+  window.addEventListener('error', function (event) {
+    send(event.message + (event.lineno ? ' (line ' + event.lineno + ')' : ''));
+  });
+  window.addEventListener('unhandledrejection', function (event) {
+    send('Unhandled promise rejection: ' + (event.reason && event.reason.message || event.reason));
+  });
+})();
+</script>`
+
 export function buildPreview(files: FileRecord[]): string {
   if (!files.length) return EMPTY_PREVIEW
+  const blockers = previewBlockers(files)
+  if (blockers.length) {
+    return noticePage('这个工作区需要构建，预览无法运行它', [
+      ...blockers,
+      '预览是一个沙箱 iframe：取一个 HTML 文件，把它引用的 CSS 与 JS 内联进去，没有打包和依赖安装步骤。',
+      '要在这里看到效果，让 Agent 改成原生 HTML / CSS / JavaScript；这些文件本身仍可下载到本地用 Vite 运行。',
+    ])
+  }
   const byPath = new Map(files.map((file) => [file.path, file.content]))
   const entry = resolveEntry(files)
   const inline = (paths: string[], closing: RegExp, escaped: string) =>
@@ -92,7 +170,7 @@ export function buildPreview(files: FileRecord[]): string {
   let html = (entry.html || '<!doctype html><html><head></head><body></body></html>')
     .replace(/<link[^>]+href=["']([^"']+)["'][^>]*>/gi, dropIfLocal)
     .replace(/<script[^>]+src=["']([^"']+)["'][^>]*>(?:\s*<\/script>)?/gi, dropIfLocal)
-  const head = `<meta http-equiv="Content-Security-Policy" content="${CSP}"><style>${styles}</style>`
+  const head = `<meta http-equiv="Content-Security-Policy" content="${CSP}">${PREVIEW_ERROR_REPORTER}<style>${styles}</style>`
   const body = `<script>${script}</script>`
 
   html = html.includes('</head>') ? html.replace('</head>', `${head}</head>`) : `${head}${html}`

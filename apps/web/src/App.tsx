@@ -15,7 +15,7 @@ import { useResizablePanel } from './state/useResizablePanel'
 import { useToasts } from './state/useToasts'
 import { api } from './lib/api'
 import { isRepairJobTerminal } from './lib/repair'
-import { resolveEntry } from './lib/preview'
+import { previewBlockers, resolveEntry } from './lib/preview'
 import { nextMountedConversations } from './lib/panels'
 import type { AgentRole, BuildRepairJob, BuildRepairRun, ConversationRecord, ConversationRecordMessage, Deployment, Patch, PatchOperation, UsageSummary } from './types'
 
@@ -294,6 +294,12 @@ export default function App() {
 
   const deploy = async () => {
     if (!project) return
+    // Publishing inlines the same way the preview does, so the same limits apply.
+    if (previewBlockers(project.files).length) {
+      notify('error', '这个工作区需要构建，发布出来的页面会是空白的。先看「页面」面板里的说明。')
+      setActivePanel('preview')
+      return
+    }
     setDeploying(true)
     try {
       const published = await api.deploy(project.id, project.version)

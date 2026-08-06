@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildIncrementalReplace, buildPreview } from './preview'
+import { buildIncrementalReplace, buildPreview, previewBlockers } from './preview'
 
 describe('buildPreview', () => {
   it('injects assets and a restrictive CSP', () => {
@@ -43,6 +43,44 @@ describe('buildPreview', () => {
 
   it('explains an empty workspace instead of rendering a blank frame', () => {
     expect(buildPreview([])).toContain('还没有文件')
+  })
+
+  it('explains why a build-step project cannot run instead of showing a blank frame', () => {
+    const html = buildPreview([
+      {
+        path: 'index.html',
+        content: '<html><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>',
+        sha256: '',
+      },
+      { path: 'src/main.tsx', content: "import React from 'react'", sha256: '' },
+      { path: 'package.json', content: '{"dependencies":{"react":"^18"}}', sha256: '' },
+    ])
+    expect(html).toContain('需要构建')
+    expect(html).toContain('src/main.tsx')
+    expect(html).toContain('package.json')
+  })
+
+  it('flags ES module syntax that an inlined script cannot resolve', () => {
+    expect(previewBlockers([
+      { path: 'index.html', content: '<html><body><script src="app.js"></script></body></html>', sha256: '' },
+      { path: 'app.js', content: "import { helper } from './helper.js'\nhelper()", sha256: '' },
+    ])).toHaveLength(1)
+  })
+
+  it('passes a plain HTML/CSS/JS workspace', () => {
+    expect(previewBlockers([
+      { path: 'index.html', content: '<html><body><script src="app.js"></script></body></html>', sha256: '' },
+      { path: 'app.js', content: 'document.body.textContent = "ok"', sha256: '' },
+    ])).toEqual([])
+  })
+
+  it('installs an error reporter so a throwing script is visible', () => {
+    const html = buildPreview([
+      { path: 'index.html', content: '<html><head></head><body></body></html>', sha256: '' },
+      { path: 'app.js', content: 'localStorage.getItem("theme")', sha256: '' },
+    ])
+    expect(html).toContain("source: 'atoms-preview'")
+    expect(html).toContain("addEventListener('error'")
   })
 })
 
