@@ -21,7 +21,7 @@ from atoms_api.domain.models import (
 from atoms_api.services.dag import DAGTask, TaskDAG, routed_team_dag
 from atoms_api.services.event_bus import EventPublisher
 from atoms_api.services.llm import ENGINEER_PROMPT, LLMProvider
-from atoms_api.services.patch_parser import parse_patch_proposal
+from atoms_api.services.patch_parser import analyze_patch_proposal
 from atoms_api.services.shared_context import SharedContextStore
 from atoms_api.services.vfs import DEFAULT_TENANT_ID, InMemoryVFS
 
@@ -538,8 +538,23 @@ class TeamOrchestrator:
                 "开始",
                 "执行",
                 "写代码",
+                "添加",
+                "加上",
+                "加个",
+                "加一个",
+                "新增",
                 "修改",
                 "修复",
+                "换成",
+                "改为",
+                "改成",
+                "调整",
+                "优化",
+                "重构",
+                "支持",
+                "去掉",
+                "删掉",
+                "删除",
                 "开发",
                 "落地",
                 "完成",
@@ -552,6 +567,12 @@ class TeamOrchestrator:
                 "implement",
                 "build",
                 "fix",
+                "add",
+                "support",
+                "remove",
+                "rename",
+                "refactor",
+                "update",
                 "change",
                 "finish",
                 "continue",
@@ -610,15 +631,19 @@ class TeamOrchestrator:
                 )
 
             patch: PatchRequest | None = None
+            patch_problem: str | None = None
             if role == AgentRole.ENGINEER:
-                patch = parse_patch_proposal(response)
-                if patch is None and self._requires_patch(state["user_request"]):
+                patch, patch_problem = analyze_patch_proposal(response)
+                # The Engineer's output is a patch. Gating this retry on a keyword list meant
+                # a request like "加上暗色模式" got a confident delivery report and no patch.
+                if patch is None:
                     retry_prompt = (
                         f"{prompt}\n\n"
-                        "Your previous response did not contain a valid atoms-patch block, so no files "
-                        "could be changed. Re-check the current files. If the requested outcome is not "
-                        "already present, return one valid minimal incremental atoms-patch now. If it is "
-                        "already present, cite exact file evidence and do not claim a new delivery."
+                        f"Your previous response produced no usable patch ({patch_problem}). "
+                        "No files were changed. Return exactly one fenced ```atoms-patch block whose "
+                        "body is strict JSON: every newline inside a string must be written as \\n and "
+                        "every quote as \\\". Re-check the current files first; if the requested outcome "
+                        "is already present, cite exact file evidence and do not claim a new delivery."
                     )
                     retry_response = ""
                     async for delta in self._provider.stream(
@@ -641,7 +666,7 @@ class TeamOrchestrator:
                             {"role": role, "task_id": task_id, "delta": delta},
                         )
                     response = f"{response}\n\n{retry_response}".strip()
-                    patch = parse_patch_proposal(response)
+                    patch, patch_problem = analyze_patch_proposal(response)
         except UpstreamTimeoutError as error:
             # One stalled specialist used to abort the graph and discard every earlier
             # handoff. The stage is reported as failed and the run continues with what
@@ -651,18 +676,35 @@ class TeamOrchestrator:
             )
 
         visible_response = response.split("```atoms-patch")[0].strip()
-        if role == AgentRole.ENGINEER and self._requires_patch(state["user_request"]):
+        # The model writes a confident delivery report either way, so the platform states
+        # what actually reached the workspace. A "no patch" verdict goes in front: appending
+        # it left a screen of false claims above the one line that contradicted them.
+        if role == AgentRole.ENGINEER:
             chinese = bool(re.search(r"[\u3400-\u9fff]", state["user_request"]))
-            delivery_note = (
-                "已生成增量代码补丁，平台将自动应用；是否交付成功以随后显示的版本快照结果为准。"
-                if patch and chinese
-                else "An incremental code patch was generated. Delivery is confirmed only after the platform reports a new snapshot."
-                if patch
-                else "本轮未生成可应用的代码补丁，因此没有修改任何项目文件。"
-                if chinese
-                else "No applicable code patch was generated, so no project files were changed."
-            )
-            visible_response = f"{visible_response}\n\n{delivery_note}".strip()
+            if patch and chinese:
+                visible_response = (
+                    f"{visible_response}\n\n"
+                    "已生成增量代码补丁，需在下方卡片点击「应用补丁」后才会写入工作区。"
+                ).strip()
+            elif patch:
+                visible_response = (
+                    f"{visible_response}\n\nAn incremental code patch was generated. "
+                    "Nothing is written until it is applied in the review card."
+                ).strip()
+            elif chinese:
+                reason = f"（原因：{patch_problem}）" if patch_problem else ""
+                visible_response = (
+                    f"> **平台判定：本轮没有修改任何项目文件{reason}。**\n"
+                    "> 下面这段是 Agent 的自述，其中关于「已完成 / 已应用」的说法不成立。\n\n"
+                    f"{visible_response}"
+                ).strip()
+            else:
+                reason = f" ({patch_problem})" if patch_problem else ""
+                visible_response = (
+                    f"> **Platform verdict: no project file was changed in this run{reason}.**\n"
+                    "> The report below is the agent's own account; its delivery claims do not hold.\n\n"
+                    f"{visible_response}"
+                ).strip()
 
         message = await self._contexts.append_message(
             run_id=run_id,

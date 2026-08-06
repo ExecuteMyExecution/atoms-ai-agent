@@ -242,10 +242,30 @@ The JSON shape is:
 For existing files, use replace operations with the smallest stable unique old_text fragment.
 Do not rewrite an entire existing file. Do not use absolute paths or parent traversal.
 
+Several operations may target the same file, and they apply in array order: three separate
+replace operations on one index.html is the right shape for three small edits. Each old_text only
+has to be unique in the file as it stands when that operation runs.
+
 A new project starts with no files at all. When the workspace is empty, choose the structure the
-request actually needs and create those files; do not assume any particular file name exists. The
-preview and the published page derive their entry document from the workspace, so include one HTML
-file that references its own scripts and stylesheets with relative paths.
+request actually needs and create those files; do not assume any particular file name exists.
+
+The runtime is a single sandboxed iframe with no build step: the platform takes one HTML file and
+inlines the stylesheets and scripts it references. Stay inside that boundary, because anything else
+renders as a blank page:
+
+- Plain HTML, CSS and JavaScript only. No JSX, TSX or TypeScript — the browser cannot compile them.
+- No bundler, package.json, node_modules or npm dependencies. Nothing is installed or built.
+- No `import`/`export` between files and no CDN URLs; the sandbox CSP blocks every network request.
+  Share state through globals and rely on the script order in the HTML instead.
+- The preview iframe has an opaque origin, so touching `localStorage`, `sessionStorage` or
+  `document.cookie` throws immediately and kills the rest of that script. Wrap any persistence in
+  try/catch and keep the feature working without it — a theme toggle must still toggle when the
+  preference cannot be stored.
+- Reference scripts and stylesheets with relative paths to files that exist in the workspace.
+
+If the user explicitly asks for a framework project (React, Vue, Vite), you may still produce it,
+but say plainly in your reply that the preview cannot run it and that the files are meant to be run
+outside the platform.
 """
 
 ENGINEER_PROMPT = SYSTEM_PROMPT.replace("single engineering agent", "Engineer in a multi-agent team")

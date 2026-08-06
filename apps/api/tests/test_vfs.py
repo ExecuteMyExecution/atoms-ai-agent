@@ -38,6 +38,38 @@ async def test_incremental_patch_creates_snapshot_and_updates_version(seed_works
 
 
 @pytest.mark.asyncio
+async def test_one_patch_may_edit_the_same_file_several_times(seed_workspace) -> None:
+    vfs = InMemoryVFS()
+    project = await vfs.create_project("Multi edit")
+    seeded = await seed_workspace(
+        vfs, project, {"index.html": "<style>/* css */</style><nav>nav</nav><script>/* js */</script>"}
+    )
+
+    # Three small edits to one file is what "add a theme toggle" looks like; requiring one
+    # operation per path rejected the whole patch and left the workspace untouched.
+    updated = await vfs.apply_patch(
+        project.id,
+        PatchRequest.model_validate(
+            {
+                "base_version": seeded.version,
+                "message": "Add a theme toggle",
+                "operations": [
+                    {"type": "replace", "path": "index.html", "old_text": "/* css */", "new_text": ".toggle{}"},
+                    {"type": "replace", "path": "index.html", "old_text": "<nav>nav</nav>", "new_text": "<nav>nav<button/></nav>"},
+                    {"type": "replace", "path": "index.html", "old_text": "/* js */", "new_text": "setTheme()"},
+                ],
+            }
+        ),
+    )
+
+    content = next(file.content for file in updated.files if file.path == "index.html")
+    assert content == "<style>.toggle{}</style><nav>nav<button/></nav><script>setTheme()</script>"
+    assert updated.version == seeded.version + 1
+    snapshots = await vfs.list_snapshots(project.id)
+    assert snapshots[0].version == updated.version
+
+
+@pytest.mark.asyncio
 async def test_patch_is_atomic_on_conflict(seed_workspace) -> None:
     vfs = InMemoryVFS()
     project = await vfs.create_project("Test")

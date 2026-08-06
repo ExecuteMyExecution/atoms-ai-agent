@@ -32,15 +32,14 @@ PatchOperation = Annotated[
 
 class PatchRequest(BaseModel):
     base_version: int = Field(ge=1)
+    # Operations apply in array order and several may target the same file: three small
+    # edits to one index.html is the natural shape for "add a theme toggle". Rejecting
+    # duplicate paths made those patches unparseable, after which the platform only said
+    # "no patch" while the model believed it had delivered. Contradictory sequences
+    # (creating an existing file, editing a deleted one) are still rejected where the
+    # patch is applied.
     operations: list[PatchOperation] = Field(min_length=1, max_length=100)
     message: str = Field(default="Apply incremental patch", max_length=200)
-
-    @model_validator(mode="after")
-    def unique_paths(self) -> "PatchRequest":
-        paths = [operation.path for operation in self.operations]
-        if len(paths) != len(set(paths)):
-            raise ValueError("A patch may touch each path at most once")
-        return self
 
 
 class FileRecord(BaseModel):

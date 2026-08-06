@@ -114,7 +114,7 @@ async def test_implementation_intent_forces_engineer_and_retries_missing_patch()
     assert provider.engineer_calls == 2
     assert '"role": "engineer"' in output
     assert "event: patch.proposed" in output
-    assert "平台将自动应用" in output
+    assert "应用补丁" in output
 
 
 class StallingEngineerProvider:
@@ -177,6 +177,56 @@ async def test_stalled_specialist_keeps_the_other_stages() -> None:
     assert json.loads(done_frame.splitlines()[1].removeprefix("data: "))["failed_tasks"] == [
         "implementation"
     ]
+
+
+class NeverPatchingEngineerProvider:
+    """An Engineer that reports success in prose and never emits a patch."""
+
+    def __init__(self) -> None:
+        self.engineer_calls = 0
+
+    async def stream(self, *, prompt: str, context: dict[str, object]):
+        del prompt
+        if context.get("stage") == "team_route":
+            response = (
+                "```atoms-route\n"
+                '{"summary":"加上主题切换","reason":"需要实现","agents":["engineer"]}\n'
+                "```"
+            )
+        elif context.get("role") == "engineer":
+            self.engineer_calls += 1
+            response = "## 已完成\n\n已在导航栏添加主题切换按钮，并写入 localStorage。"
+        else:
+            response = "完成。"
+        for start in range(0, len(response), 32):
+            yield response[start : start + 32]
+
+
+@pytest.mark.asyncio
+async def test_engineer_without_a_patch_is_contradicted_even_without_keywords() -> None:
+    vfs = InMemoryVFS()
+    project = await vfs.create_project("Honesty test")
+    contexts = SharedContextStore()
+    provider = NeverPatchingEngineerProvider()
+    orchestrator = TeamOrchestrator(
+        vfs=vfs,
+        provider=provider,
+        context_store=contexts,
+        publisher=MemoryEventPublisher(),
+    )
+
+    # "加上…" matched no keyword before, so neither the retry nor the honest note ran and
+    # the model's delivery claim reached the user unchallenged.
+    output = "".join(
+        [chunk async for chunk in orchestrator.stream_run(project.id, "加上暗色/亮色模式")]
+    )
+
+    assert provider.engineer_calls == 2
+    assert "event: patch.proposed" not in output
+    # The verdict leads the reply; appending it left the false claims on top.
+    assert "平台判定：本轮没有修改任何项目文件" in output
+    assert "没有 atoms-patch 补丁块" in output
+    assert (await vfs.get_project(project.id)).version == 1
 
 
 class FailingPublisher:
